@@ -34,7 +34,7 @@ static void record(QtMsgType,const QMessageLogContext &,const QString &s){
     static QMutex mutex;QMutexLocker lock(&mutex);
     report.write(s.toUtf8()+"\n");report.flush();
 }
-int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming);
+int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,const QString &previewSite={});
 int main(int argc,char **argv){
     const bool software=qEnvironmentVariable("QT_QUICK_BACKEND")=="software"||
         QSettings(QSettings::IniFormat,QSettings::UserScope,"MaoMaoOpen","NativePreview").value("ui/software",0).toInt()||
@@ -56,7 +56,7 @@ int main(int argc,char **argv){
     }
     auto home=QCoreApplication::applicationDirPath();
     const auto flags=app.arguments();
-    QString base,incoming;
+    QString base,incoming,previewSite;
     bool viewing=false;
     const bool homeTest=flags.contains("--qa-home-viewer")||flags.contains("--qa-home-drop");
     if(!homeTest&&(flags.contains("--viewer")||flags.contains("--site")||flags.contains("--bench")||flags.contains("--self-test")
@@ -76,6 +76,10 @@ int main(int argc,char **argv){
             try{LibrarySetup::prepare(0,path,"Empty");}catch(const QString &){refused=true;}
             native::require(refused,"overwrite");
             LibrarySetup::prepare(2,path,"Copy",demo);
+            native::require(LibrarySetup::targets(demo,false)==QStringList{demo},"source");
+            native::require(LibrarySetup::targets(demo+"/site/data",false)==QStringList{demo},"child");
+            native::require(LibrarySetup::targets(demo,true)==QStringList{demo+"/site"},"preview");
+            native::require(LibrarySetup::targets(path,false).size()==3,"multiple");
             auto data=native::Store(blank).perform("games",{});
             native::require(data["games"].toArray().isEmpty()&&data["settings"].toObject()["drives"].toObject()["quark"].toString().isEmpty(),"empty");
             return 0;
@@ -98,10 +102,19 @@ int main(int argc,char **argv){
         auto page=qobject_cast<QQuickWindow*>(chooser.rootObjects().first());
         if(flags.contains("--manager"))QMetaObject::invokeMethod(page,"openManager");
         if(homeTest){
+            if(flags.contains("--qa-multiple")){
+                QObject::connect(&setup,&LibrarySetup::choices,&setup,[&,page](const QStringList &items){
+                    if(items.size()!=3)return setup.canceled();
+                    QTimer::singleShot(80,&setup,[&,page,items]{
+                        if(page->property("matches").toStringList().size()!=3)return setup.canceled();
+                        setup.chooseDrop(items.indexOf(QDir::fromNativeSeparators(flags.value(flags.indexOf("--qa-right")+1))));
+                    });
+                });
+            }
             QTimer::singleShot(250,&setup,[&,page]{
                 if(flags.contains("--qa-home-drop")){
                     QMimeData data;data.setUrls({QUrl::fromLocalFile(flags.value(flags.indexOf("--qa-home-drop")+1))});
-                    QPoint point(page->width()/4,page->height()/2);
+                    QPoint point(page->width()*(flags.contains("--qa-right")?3:1)/4,page->height()/2);
                     QDragEnterEvent over(point,Qt::CopyAction,&data,Qt::LeftButton,Qt::NoModifier);
                     QCoreApplication::sendEvent(page,&over);
                     QDropEvent drop(point,Qt::CopyAction,&data,Qt::LeftButton,Qt::NoModifier);
@@ -132,13 +145,21 @@ int main(int argc,char **argv){
             });
         }
         loop.exec();
+        if(homeTest&&flags.contains("--qa-right")){
+            const auto expected=flags.value(flags.indexOf("--qa-right")+1);
+            return !setup.viewing&&!setup.selected.isEmpty()&&QFileInfo(setup.selected)==QFileInfo(expected)?0:99;
+        }
+        if(homeTest&&flags.contains("--qa-preview-site")){
+            const auto expected=flags.value(flags.indexOf("--qa-preview-site")+1);
+            return setup.viewing&&!setup.previewSite.isEmpty()&&QFileInfo(setup.previewSite)==QFileInfo(expected)?0:100;
+        }
         if(homeTest&&!setup.viewing)return 98;
-        viewing=setup.viewing;incoming=setup.incoming;
+        viewing=setup.viewing;incoming=setup.incoming;previewSite=setup.previewSite;
         if(!viewing&&setup.selected.isEmpty())return 0;
         base=setup.selected;
     }
     // Release the chooser engine before constructing either workspace.
-    if(viewing)return runUnifiedViewer(app,software,incoming);
+    if(viewing)return runUnifiedViewer(app,software,incoming,previewSite);
     app.setQuitOnLastWindowClosed(true);
     if(app.arguments().contains("--qa-launch"))return QFileInfo::exists(base+"/data/games.json")?0:44;
     bool qa=app.arguments().contains("--qa");

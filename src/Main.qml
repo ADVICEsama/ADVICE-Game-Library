@@ -597,52 +597,101 @@ Window {
         id:detail;anchors.fill:parent;color:"#900e1115"
         readonly property alias shareButton:detailShare
         function present(){
-            description.contentY=0
+            description.cancelFlick();description.contentY=0
             forceActiveFocus()
             appear.play()
         }
         MouseArea {anchors.fill:parent;onClicked:root.dismiss()}
         Rectangle {
             id:sheetBox
-            width:Math.min(1080,parent.width-62);height:Math.min(634,parent.height-54)
+            width:Math.min(1170,parent.width-48);height:Math.min(718,parent.height-36)
             color:root.sheet;anchors.centerIn:parent
+            readonly property bool dense:height<640||detailDrives.implicitHeight>60
             MouseArea {anchors.fill:parent}
+            Image {anchors.fill:parent;source:"qrc:/terrain.svg";fillMode:Image.PreserveAspectCrop;opacity:0.095;asynchronous:true}
+            Image {
+                anchors.fill:parent;fillMode:Image.Tile;opacity:catalog.dark?.04:.032
+                source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 10L10 0" stroke="'+root.ink+'"/></svg>')
+            }
             Stripe {width:parent.width}
+            Column {
+                y:4
+                Repeater {model:["#f352ff",root.yellow,"#00d9ff"]
+                    Rectangle {required property var modelData;color:modelData;width:6;height:70}}
+            }
             transform:Arrival {id:appear;distance:7;durationMs:240}
             opacity:0.72+appear.progress*.28
-            Action {x:16;y:16;text:"‹  返回";flat:true;onClicked:root.dismiss()}
-            Command {symbol:"copy";x:122;y:16;title:"复制名称";flat:true;onClicked:root.copy(root.game.name)}
-            Action {anchors.right:parent.right;anchors.rightMargin:16;y:16;text:root.game.favorite?"★  已收藏":"☆  收藏";selected:!!root.game.favorite;onClicked:root.favorite(root.opened)}
-            Action {width:50;height:96;anchors.verticalCenter:parent.verticalCenter;text:"‹";size:38;enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
-            Action {width:50;height:96;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"›";size:38;enabled:root.canNext;onClicked:root.show(root.opened+1)}
+            Image {
+                x:43;y:sheetBox.dense?16:23;width:sheetBox.dense?156:192;height:width/4
+                source:"image://poster/wordmark-"+(catalog.dark?"dark":"light")
+                sourceSize.width:Math.round(width*Screen.devicePixelRatio)
+                fillMode:Image.PreserveAspectFit
+            }
+            Command {symbol:"close";hint:"关闭详情";anchors.right:parent.right;anchors.rightMargin:14;y:12;width:44;height:44;extent:24;flat:true;onClicked:root.dismiss()}
+            Row {
+                anchors.right:parent.right;anchors.rightMargin:76;y:sheetBox.dense?12:18;spacing:16
+                Label {height:code.height;text:"GAME  NO.";font.letterSpacing:1.3;font.bold:true;color:root.dim}
+                Action {
+                    id:code;height:sheetBox.dense?44:53;width:Math.max(134,Math.min(260,digits.implicitWidth+36))
+                    selected:true;onClicked:root.copy(root.game.number)
+                    Accessible.name:"复制编号 "+digits.text
+                    Label {id:digits;anchors.fill:parent;anchors.margins:3;text:"#"+(root.game.number||"");font.bold:true
+                        font.pixelSize:sheetBox.dense?29:35;minimumPixelSize:14;fontSizeMode:Text.HorizontalFit;horizontalAlignment:Text.AlignHCenter;color:"#1b211f"}
+                }
+            }
+            Action {width:44;height:88;anchors.verticalCenter:parent.verticalCenter;text:"‹";size:38;enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
+            Action {width:44;height:88;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"›";size:38;enabled:root.canNext;onClicked:root.show(root.opened+1)}
             Item {
-                x:70;y:72;width:parent.width-140;height:Math.max(110,detailDrives.y-(detailDrives.visible?111:94))
+                id:spread
+                x:60;y:sheetBox.dense?72:92;width:parent.width-120
+                height:(accessBar.visible?accessBar.y-15:bottomRule.y-15)-y
                 Rectangle {
-                    id:coverPreview;width:parent.width*.47;height:parent.height-(slideNav.visible?48:0);color:root.color;clip:true
+                    id:coverPreview;width:Math.floor(parent.width*.44);height:parent.height-(slideNav.visible?48:0);color:"transparent";clip:true
+                    Image {
+                        anchors.fill:parent;opacity:.23;fillMode:Image.Tile
+                        source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><circle cx="2" cy="2" r="1.1" fill="'+root.ink+'"/></svg>')
+                    }
+                    Rectangle {width:parent.width*.26;height:width;rotation:-12;color:root.yellow;opacity:.45;x:18;y:20}
+                    Rectangle {width:parent.width*.24;height:width;rotation:14;color:root.dim;opacity:.23;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:14}
                     Image {anchors.fill:parent;id:posterArt;source:detail.visible&&root.game.images?(root.game.images[root.slide]||""):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:root.lite?620:860}
                     Image {anchors.fill:parent;visible:posterArt.status!==Image.Ready;source:detail.visible&&root.slide===0&&root.game.backup!==root.game.full?(root.game.backup||""):"";asynchronous:true;sourceSize.width:620;fillMode:Image.PreserveAspectFit}
-                    Label {visible:!root.game.full||(posterArt.status===Image.Error&&(root.slide!==0||!root.game.backup));anchors.centerIn:parent;text:root.game.full?"预览图无法加载":"暂无封面";color:root.dim}
+                    Column {
+                        visible:!root.game.full||(posterArt.status===Image.Error&&(root.slide!==0||!root.game.backup))
+                        anchors.centerIn:parent;spacing:10
+                        Image {source:"qrc:/app.png";width:Math.min(112,coverPreview.height*.44);height:width;anchors.horizontalCenter:parent.horizontalCenter}
+                        Label {anchors.horizontalCenter:parent.horizontalCenter;text:root.game.full?"预览图无法加载":"暂无封面";font.bold:true;color:root.dim}
+                    }
                     MouseArea {anchors.fill:parent;enabled:!!root.game.full;cursorShape:Qt.PointingHandCursor;onClicked:zoom.visible=true}
                 }
                 Item {
-                    anchors.left:coverPreview.right;anchors.leftMargin:26;anchors.right:parent.right;
+                    anchors.left:coverPreview.right;anchors.leftMargin:32;anchors.right:parent.right
                     height:parent.height
-                    GameTitle {original:root.game.name||"";height:mixed?66:implicitHeight;font.pixelSize:26;font.bold:true;width:parent.width-148;wrapMode:Text.Wrap;maximumLineCount:3}
-                    Column {
-                        anchors.right:parent.right;spacing:5
-                        Action {text:"#"+(root.game.number||"");width:136;height:56;size:29;selected:true;onClicked:root.copy(root.game.number)}
-                        Label {text:root.game.source||"";width:136;horizontalAlignment:Text.AlignHCenter;font.bold:true}
-                    }
                     Flickable {
-                    pixelAligned:true;
-                        id:description;y:110;height:parent.height-y;width:parent.width;clip:true;contentHeight:notes.height;boundsBehavior:Flickable.StopAtBounds
+                        pixelAligned:true
+                        id:description;anchors.fill:parent;clip:true;contentHeight:notes.implicitHeight+5
+                        boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
                         Column {
-                            id:notes;width:parent.width-10;spacing:12
-                            Label {text:(root.game.id||"")+"   /   "+(root.game.platform||"")+(root.game.rating>=0?"      ★ "+root.game.rating:"");color:root.dim}
-                            Label {width:parent.width;text:root.game.tags||"";font.bold:true;wrapMode:Text.Wrap}
+                            id:notes;width:description.width-12;spacing:sheetBox.dense?10:15
+                            GameTitle {
+                                original:root.game.name||"";width:parent.width
+                                height:mixed?Math.max(92,implicitHeight):implicitHeight
+                                font.pixelSize:sheetBox.dense?29:36;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+                            }
+                            Rectangle {
+                                width:parent.width;height:31;color:root.yellow
+                                Label {x:11;width:parent.width-22;height:parent.height;color:"#202621";font.bold:true
+                                    text:[root.game.source,root.game.platform,root.game.id,root.game.rating>=0?"★ "+root.game.rating:""].filter(Boolean).join("    /    ")}
+                            }
+                            Label {visible:!!text;width:parent.width;text:root.game.tags||"";color:root.dim;font.bold:true;wrapMode:Text.Wrap}
+                            Rectangle {
+                                visible:!!(root.game.summary||root.game.note||root.game.aliases)
+                                width:180;height:34;color:root.ink
+                                Rectangle {width:6;height:parent.height;color:root.yellow}
+                                Label {x:16;height:parent.height;text:"游戏简介   /   STORY";font.bold:true;font.pixelSize:16;color:root.sheet}
+                            }
                             Label {visible:!!text;width:parent.width;text:root.game.aliases||"";color:root.dim;wrapMode:Text.Wrap}
-                            Label {visible:!!text;width:parent.width;text:root.game.note||"";wrapMode:Text.Wrap;lineHeight:1.35;elide:Text.ElideNone;font.bold:true}
-                            Label {visible:!!text;width:parent.width;text:root.game.summary||"";wrapMode:Text.Wrap;lineHeight:1.35;elide:Text.ElideNone}
+                            Label {visible:!!text;width:parent.width;text:root.game.note||"";wrapMode:Text.Wrap;lineHeight:1.34;elide:Text.ElideNone;font.pixelSize:15}
+                            Label {visible:!!text;width:parent.width;text:root.game.summary||"";wrapMode:Text.Wrap;lineHeight:1.34;elide:Text.ElideNone;font.pixelSize:15}
                             Action {visible:!!root.game.website;text:"打开作品网站 ↗";onClicked:catalog.openLink(root.game.website)}
                             Repeater {model:root.game.links||[]
                                 Action {required property var modelData;text:modelData.title+" ↗";width:notes.width;onClicked:catalog.openLink(modelData.url)}
@@ -659,19 +708,68 @@ Window {
                     Action {text:"›";onClicked:root.slide=(root.slide+1)%root.game.images.length}
                 }
             }
-            Label {visible:detailDrives.visible;x:70;y:detailDrives.y-29;height:22;text:"下载入口";font.bold:true}
-            Rectangle {width:parent.width-x-70;x:detailDrives.visible?146:70;y:detailDrives.y-18;height:1;color:root.line}
-            DriveLinks {
-                id:detailDrives;anchors.horizontalCenter:parent.horizontalCenter
-                width:Math.min(parent.width-140,Math.max(1,items)*218)
-                anchors.bottom:parent.bottom;anchors.bottomMargin:78
-                group:root.game.download||catalog.drives;copyLink:true
+            Item {
+                id:accessBar;visible:detailDrives.items>0
+                x:60;width:parent.width-120;height:Math.max(48,detailDrives.implicitHeight)
+                anchors.bottom:bottomRule.top;anchors.bottomMargin:10
+                Rectangle {width:parent.width;height:1;color:root.line}
+                Column {anchors.verticalCenter:parent.verticalCenter;spacing:1
+                    Label {text:"下载入口";font.bold:true;font.pixelSize:16}
+                    Label {text:"DOWNLOAD";font.bold:true;color:root.dim;font.pixelSize:10;font.letterSpacing:1}
+                }
+                DriveLinks {
+                    id:detailDrives;x:100;width:parent.width-100;anchors.verticalCenter:parent.verticalCenter
+                    group:root.game.download||catalog.drives;copyLink:true
+                }
+            }
+            Rectangle {id:bottomRule;x:26;y:parent.height-84;width:parent.width-52;height:1;color:root.line}
+            component DetailButton: Basic.AbstractButton {
+                id:button
+                required property string symbol
+                property bool primary:false
+                width:Math.floor((parent.width-4*parent.spacing)/5);height:48
+                hoverEnabled:true;focusPolicy:Qt.StrongFocus
+                HoverHandler {cursorShape:Qt.PointingHandCursor}
+                transform:Translate {
+                    y:button.down?2:button.hovered?-2:0
+                    Behavior on y {enabled:!root.lite&&catalog.motion!==2;NumberAnimation {duration:110;easing.type:Easing.OutCubic}}
+                }
+                background:Item {
+                    Repeater {
+                        model:3
+                        Rectangle {required property int index
+                            x:-index;y:2;width:parent.width+index*2;height:parent.height+index
+                            radius:height/2;color:"#11000000";visible:!button.down}
+                    }
+                    Rectangle {
+                        anchors.fill:parent;radius:height/2
+                        color:button.primary?(button.down?"#ecdc00":root.yellow):button.down?"#323532":button.hovered?"#393d39":"#484b46"
+                        border.width:1;border.color:button.visualFocus||button.hovered?root.ink:"transparent"
+                        Rectangle {anchors.fill:parent;anchors.margins:2;radius:height/2;color:"transparent";border.color:"#29ffffff"}
+                        Image {
+                            anchors.right:parent.right;anchors.rightMargin:2;anchors.verticalCenter:parent.verticalCenter
+                            width:132;height:44;sourceSize.width:264;sourceSize.height:88
+                            opacity:button.hovered?.28:.16
+                            source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="132" height="44" viewBox="0 0 132 44"><g stroke="'+(button.primary?"#655f08":"#ffffff")+'" fill="none" stroke-width=".85"><path d="M6 1c14 9 9 21 20 27s16 4 23 15M17 1c15 13 4 20 25 25s11 13 26 16M32 1c5 16 5 15 19 21s8 15 28 21M42 1c4 19 19 9 26 26s19 10 26 16M57 1c7 12 18 3 20 23s16 7 28 18M67 1c23 4 17 15 22 22s18 4 23 17M85 1c11 4 7 12 15 18s17 6 19 15M98 1c3 10 24 11 28 23"/></g></svg>')
+                        }
+                    }
+                }
+                contentItem:Item {
+                    Label {anchors.centerIn:parent;text:button.text;font.bold:true;font.pixelSize:sheetBox.width<990?14:16
+                        color:button.primary?"#202622":"#f2f2ec"}
+                    Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:28;height:28;radius:14
+                        color:button.primary?"#353b11":"#f2f2ec"
+                        Glyph {anchors.centerIn:parent;symbol:button.symbol;ink:button.primary?root.yellow:"#484b46";width:22;weight:3.2;solid:button.symbol==="star"}
+                    }
+                }
             }
             Row {
-                anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-62;spacing:12
-                Command {id:detailShare;symbol:"export";title:"分享图片";width:146;height:43;selected:true;onClicked:poster.show(root.game,catalog.drives)}
-                Command {symbol:"copy";title:"复制分享";width:146;height:43;pill:true;onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
-                Command {symbol:"search";title:"搜索作品";width:146;height:43;pill:true;onClicked:catalog.search(root.game.name,root.engine)}
+                x:26;width:parent.width-52;y:parent.height-66;spacing:12
+                DetailButton {symbol:"star";text:root.game.favorite?"已收藏":"收藏";onClicked:root.favorite(root.opened)}
+                DetailButton {symbol:"copy";text:"复制名称";onClicked:root.copy(root.game.name)}
+                DetailButton {symbol:"search";text:"搜索作品";onClicked:catalog.search(root.game.name,root.engine)}
+                DetailButton {symbol:"share";text:"复制分享";onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
+                DetailButton {id:detailShare;symbol:"export";text:"分享图片";primary:true;onClicked:poster.show(root.game,catalog.drives)}
             }
         }
     }
@@ -771,6 +869,7 @@ Window {
                 if(root.opened!==0||catalog.page!==1||root.game.id!==catalog.get(0).id){Qt.exit(171);return}
             }
             if(step===9){
+                shot(14)
                 if(grid.itemAtIndex(0)?.entry.id!==root.game.id||grid.itemAtIndex(0)?.entry.thumb!==root.game.thumb){Qt.exit(172);return}
                 root.advance(-1)
                 if(catalog.page!==0||root.opened!==catalog.count-1){Qt.exit(173);return}

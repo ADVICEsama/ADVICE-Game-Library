@@ -137,7 +137,7 @@ Rectangle {
                 Column {
                     id:details;visible:root.panel===4;spacing:8;width:parent.width
                     Item {width:parent.width;height:Math.max(72,caption.implicitHeight)
-                        Label {id:caption;text:root.game.name||"";font.bold:true;font.pixelSize:18;wrapMode:Text.Wrap;width:parent.width-114}
+                        Label {id:caption;text:root.game.name||"";font.bold:true;font.pixelSize:21;wrapMode:Text.Wrap;width:parent.width-114}
                         Column {anchors.right:parent.right;spacing:4
                             Action {text:"#"+(root.game.number||"");width:106;height:45;size:22;selected:true;onClicked:root.copy(root.game.number)}
                             Label {width:106;text:root.game.source||"";font.pixelSize:12;horizontalAlignment:Text.AlignHCenter}
@@ -157,18 +157,26 @@ Rectangle {
                         Action {text:"下一张";enabled:root.multipleImages||root.canNext;onClicked:root.picture(1)}
                     }
                     Label {width:parent.width;wrapMode:Text.Wrap;text:(root.game.platform||"")+"   "+(root.game.id||"")+"   "+(root.game.rating>=0?"★ "+root.game.rating:"")+"   "+(root.game.tags||"");color:root.dim}
-                    Label {visible:gameLinks.visible;text:"下载入口";font.bold:true;font.pixelSize:16}
+                    Rectangle {visible:gameLinks.visible;width:parent.width;height:29;color:root.yellow
+                        Label {x:10;height:parent.height;text:"下载入口   /   DOWNLOAD";font.bold:true;color:"#202622";font.pixelSize:13}
+                    }
                     DriveLinks {id:gameLinks;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
                     Row {spacing:6
-                        Command {id:directShare;symbol:"share";title:"分享到其他应用";size:13;extent:17;gap:5;height:46
+                        Command {id:directShare;symbol:"share";title:"分享到其他应用";pill:true;size:13;extent:17;gap:5;height:46
                             width:body.width-previewShare.width-6;selected:true;onClicked:poster.shareNow(root.game,catalog.drives)}
-                        Command {id:previewShare;symbol:"save";title:"预览与保存";size:12;extent:15;gap:4;height:46
+                        Command {id:previewShare;pill:true;symbol:"save";title:"预览与保存";size:12;extent:15;gap:4;height:46
                             width:Math.min(116,Math.floor(body.width*.40));onClicked:poster.show(root.game,catalog.drives)}
                     }
                     Row {spacing:4
                         Command {symbol:"copy";title:"复制文字";extent:14;gap:4;size:12;pill:true;width:body.width*.35;onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
-                        Command {symbol:"search";title:"搜索作品";extent:14;gap:4;size:12;width:body.width*.35;onClicked:catalog.search(root.game.name,root.engine)}
-                        Action {text:root.game.favorite?"已收藏":"收藏";selected:!!root.game.favorite;size:12;width:body.width*.30-8;onClicked:root.favorite(root.opened)}
+                        Command {symbol:"search";title:"搜索作品";pill:true;extent:14;gap:4;size:12;width:body.width*.35;onClicked:catalog.search(root.game.name,root.engine)}
+                        Action {pill:true;text:root.game.favorite?"已收藏":"收藏";selected:!!root.game.favorite;size:12;width:body.width*.30-8;onClicked:root.favorite(root.opened)}
+                    }
+                    Rectangle {
+                        visible:!!(root.game.aliases||root.game.note||root.game.summary)
+                        width:167;height:31;color:root.ink
+                        Rectangle {width:5;height:parent.height;color:root.yellow}
+                        Label {x:14;height:parent.height;text:"游戏简介   /   STORY";font.bold:true;color:root.sheet}
                     }
                     Repeater {model:[root.game.aliases||"",root.game.note||"",root.game.summary||""]
                         Label {required property string modelData;visible:!!text;text:modelData;width:body.width;wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.3}

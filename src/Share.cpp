@@ -46,13 +46,39 @@
 #include <QJniObject>
 #endif
 
+// The embedded wordmark uses reversed Chinese lettering in the first three
+// squares and positive Latin lettering in the fourth. Treat each as an ink mask.
+static QImage wordmark(bool dark){
+    static const QImage mask=[]{
+        QImage source(":/share-logo.png");
+        QImage out(source.size(),QImage::Format_Alpha8);
+        for(int y=0;y<source.height();++y){
+            auto line=out.scanLine(y);
+            for(int x=0;x<source.width();++x){
+                const int value=qGray(source.pixel(x,y));
+                line[x]=x<source.width()*3/4?value:255-value;
+            }
+        }
+        return out;
+    }();
+    QImage image(mask.size(),QImage::Format_ARGB32_Premultiplied);
+    image.fill(dark?QColor("#f4f5ef"):QColor("#0d100f"));
+    image.setAlphaChannel(mask);
+    return image;
+}
+
 class PosterPreview final: public QQuickImageProvider {
     QReadWriteLock lock;
     QImage picture;
 public:
     PosterPreview():QQuickImageProvider(Image){}
     void set(QImage value){QWriteLocker guard(&lock);picture=std::move(value);}
-    QImage requestImage(const QString &,QSize *size,const QSize &) override {
+    QImage requestImage(const QString &key,QSize *size,const QSize &wanted) override {
+        if(key.startsWith("wordmark-")){
+            auto mark=wordmark(key.endsWith("dark"));
+            if(size)*size=mark.size();
+            return wanted.width()>0?mark.scaledToWidth(wanted.width(),Qt::SmoothTransformation):mark;
+        }
         QReadLocker guard(&lock);
         if(size)*size=picture.size();
         return picture;
@@ -80,35 +106,39 @@ void label(QPainter &p,QRectF box,QString value,int size,bool bold=false,QColor 
     p.setFont(f);p.setPen(color);
     p.drawText(box,align|Qt::AlignVCenter,QFontMetricsF(f).elidedText(value,Qt::ElideRight,box.width()));
 }
-struct Lines {
-    QList<std::shared_ptr<QTextLayout>> blocks;
-    int height=0;
-    void wrap(QString text,int width,int size,int step,int fullAfter,int limit=2740){
-        text.replace("\r\n","\n").replace('\r','\n');
-        for(auto &para:text.split('\n')){
-            if(para.isEmpty()){height+=step;continue;}
-            auto layout=std::make_shared<QTextLayout>(para,face(size));
-            QTextOption opt;opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-            layout->setTextOption(opt);
-            layout->beginLayout();
-            while(true){
-                auto line=layout->createLine();if(!line.isValid())break;
-                bool span=height>=fullAfter;
-                line.setLineWidth(span?1136:width);
-                line.setPosition({span?qreal(width-1136):0,qreal(height)});
-                height+=qMax(step,int(std::ceil(line.height())));
-                if(height>limit)break;
-            }
-            layout->endLayout();blocks.append(layout);
-            height+=6;
-            if(height>limit)break;
-        }
+// Keep reading order within a single column. Only the exported copy is shortened.
+void excerpt(QPainter &p,QRect rect,QString text,int size,int leading,QColor color){
+    text=text.trimmed();
+    if(text.isEmpty())return;
+    text.replace(QRegularExpression("[\\r\\n\\x{2028}\\x{2029}]+"),QString(QChar::LineSeparator));
+    const auto font=face(size);
+    QFontMetricsF fm(font);
+    QTextLayout layout(text,font);
+    QTextOption opt;opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(opt);
+    layout.beginLayout();
+    int y=0,count=0;
+    while(true){
+        auto line=layout.createLine();if(!line.isValid())break;
+        line.setLineWidth(rect.width()-2);
+        if(y+line.height()>rect.height())break;
+        line.setPosition({0,qreal(y)});
+        ++count;
+        y+=qMax(leading,int(std::ceil(line.height())));
     }
-    void paint(QPainter &p,int x,int y){
-        p.setPen(ink);
-        for(const auto &b:blocks)b->draw(&p,QPointF(x,y));
+    layout.endLayout();
+    p.save();p.setClipRect(rect);p.setPen(color);p.setFont(font);
+    for(int i=0;i<count;++i){
+        auto line=layout.lineAt(i);
+        if(i+1==count&&line.textStart()+line.textLength()<text.size()){
+            auto last=text.mid(line.textStart(),line.textLength()).trimmed();
+            while(last.endsWith('.')||last.endsWith(QChar(0x2026)))last.chop(1);
+            auto end=fm.elidedText(last+"…",Qt::ElideRight,rect.width()-2);
+            p.drawText(QPointF(rect.x(),rect.y()+line.y()+line.ascent()),end);
+        }else line.draw(&p,rect.topLeft());
     }
-};
+    p.restore();
+}
 // All geometry is in logical pixels. The PNG uses 2x resolution.
 // Measure and draw with the same shaped lines, including CJK font fallback.
 struct GameHeading {
@@ -117,7 +147,12 @@ struct GameHeading {
     int pixels=0;
     bool below=false;
     GameHeading(const QString &name,int available,int fullWidth,bool single){
-        const QString title=name.simplified();
+        QString title=name.simplified();
+        if(title.size()>96){
+            title.truncate(95);
+            if(title.back().isHighSurrogate())title.chop(1);
+            title+="…";
+        }
         auto wrap=[&](int width,int px){
             pixels=px;
             layout=std::make_shared<QTextLayout>(title,face(px,true));
@@ -155,7 +190,7 @@ struct GameHeading {
             layout=original;height=originalHeight;
         };
         const int limit=single?3:2;
-        for(int px=single?41:33;px>=28;--px){
+        for(int px=single?47:33;px>=28;--px){
             wrap(available-3,px);
             if(layout->lineCount()==1)return;
             if((layout->lineCount()==2 && height<=(single?110:94)) ||
@@ -175,29 +210,19 @@ struct GameHeading {
         layout->draw(&p,QPointF(x,y));
     }
 };
-int numberWidth(int w,const QVariantMap &game){
-    return qMin(int(w*.54),int(48+game.value("number").toString().size()*72));
-}
-void plate(QPainter &p,int x,int y,int w,const QVariantMap &game,const GameHeading &title,int extra){
-    QString no=game.value("number").toString();
-    int area=numberWidth(w,game);
-    int size=132;
-    while(size>14&&QFontMetricsF(face(size,true,true)).horizontalAdvance(no)>area-40)--size;
-    int ny=y+(title.below?0:extra/2);
-    p.fillRect(x,ny+89,area,31,yellow);
-    label(p,{qreal(x),qreal(ny+62),39,61},"#",52,true,ink,Qt::AlignLeft,true);
-    label(p,{qreal(x+37),qreal(ny-8),qreal(area-38),137},no,size,true,ink,Qt::AlignLeft,true);
-    const auto alias=game.value("aliases").toString().trimmed();
-    int tx=x+area+38,tw=w-area-38;
-    if(title.below){
-        title.draw(p,x,y+135);
-        label(p,QRect(tx,y+20,tw,90),alias.isEmpty()?game.value("source").toString()+"   /   "+game.value("platform").toString():alias,20,true,sub);
-    }else{
-        p.fillRect(x+area+18,ny+14,1,104,rule);
-        int ty=y+(130+extra-title.height-(alias.isEmpty()?0:32))/2;
-        title.draw(p,tx,ty);
-        if(!alias.isEmpty())label(p,QRect(tx,ty+title.height+1,tw,31),alias,20,false,sub);
-    }
+// The number gets a line of its own. Keep the hash on the same baseline.
+void drawNumber(QPainter &p,QRect box,const QString &number){
+    const auto text="#"+number.trimmed().remove(QRegularExpression("^#+"));
+    int px=142;
+    while(px>24&&QFontMetricsF(face(px,true,true)).horizontalAdvance(text)>box.width()-6)--px;
+    const auto font=face(px,true,true);
+    const auto fm=QFontMetricsF(font);
+    auto value=fm.elidedText(text,Qt::ElideRight,box.width()-4);
+    const auto bounds=fm.tightBoundingRect(value);
+    const auto base=box.center().y()-bounds.center().y();
+    p.fillRect(QRectF(box.x(),base-12,box.width(),28),yellow);
+    p.setPen(ink);p.setFont(font);
+    p.drawText(QPointF(box.x()-bounds.left(),base),value);
 }
 void badges(QPainter &p,int x,int y,int width,const QVariantMap &game){
     auto tags=game.value("tags").toString().split("  ·  ",Qt::SkipEmptyParts);
@@ -213,16 +238,27 @@ void badges(QPainter &p,int x,int y,int width,const QVariantMap &game){
         x+=w+8;
     }
 }
-struct Drive{QString name;QR qr;};
+struct Drive{QString name,provider;QR qr;};
 void qrPanel(QPainter &p,int x,int y,int width,const QList<Drive> &links,QString code){
     p.fillRect(x,y,width,1,rule);
-    label(p,QRect(x,y+2,152,38),"扫码进入网盘",18,true);
-    if(!code.isEmpty())label(p,QRect(x+156,y+2,width-156,38),"解压码   "+code,19,true,ink,Qt::AlignRight);
+    p.fillRect(x,y+12,6,23,yellow);
+    label(p,QRect(x+16,y+3,138,39),"扫码下载",20,true);
+    if(!code.isEmpty())label(p,QRect(x+156,y+3,width-156,39),"解压码   "+code,19,true,ink,Qt::AlignRight);
     for(int i=0;i<links.size();++i){
         const auto &link=links[i];
-        int row=i/3,cols=qMin(3,int(links.size())-3*row),ry=y+180*row;
-        int left=x+(cols==1?(width-140)/2:(width-140)*(i%3)/(cols-1));
-        label(p,QRect(left,ry+39,140,29),QFontMetricsF(face(16,true)).elidedText(link.name,Qt::ElideRight,140),16,true,ink,Qt::AlignHCenter);
+        const int across=width>=1100?6:3;
+        int row=i/across,cols=qMin(across,int(links.size())-across*row),ry=y+180*row;
+        const int step=cols==1?0:qMin(192,(width-140)/(cols-1));
+        int left=x+(width-140-step*(cols-1))/2+step*(i%across);
+        QImageReader icon(":/drives/"+link.provider+".svg");
+        icon.setScaledSize(QSize(44,44));
+        const auto mark=icon.read();
+        const QFontMetricsF metrics(face(16,true));
+        const auto name=metrics.elidedText(link.name,Qt::ElideRight,111);
+        const int groupWidth=28+qCeil(metrics.horizontalAdvance(name));
+        const int start=left+(140-groupWidth)/2;
+        if(!mark.isNull())p.drawImage(QRect(start,ry+43,22,22),mark);
+        label(p,QRect(start+28,ry+39,113,30),name,16,true);
         p.fillRect(left-1,ry+71,142,142,rule);
         p.fillRect(left,ry+72,140,140,Qt::white);
         int n=link.qr.getSize(),unit=280/(n+8);
@@ -243,7 +279,7 @@ void paintBrand(QPainter &p,const QRect &area,const QVariantMap &options){
         const auto size=reader.size();
         if(size.isValid()&&size.width()<=2048&&size.height()<=2048)mark=reader.read();
     }
-    if(mark.isNull())mark=QImage(":/share-logo.png");
+    if(mark.isNull()){static const QImage logo=wordmark(false);mark=logo;}
     p.drawImage(QRect(area.topLeft(),mark.size().scaled(area.size(),Qt::KeepAspectRatio)),mark);
 }
 QList<Drive> driveCodes(const QVariantMap &drives,QString &error){
@@ -256,7 +292,7 @@ QList<Drive> driveCodes(const QVariantMap &drives,QString &error){
         try{
             auto qr=QR::encodeText(address.toUtf8().constData(),QR::Ecc::MEDIUM);
             if(qr.getSize()>132){error=name+"链接过长，请使用较短的分享链接";return {};}
-            links.append({name,std::move(qr)});
+            links.append({name,entry.toObject().value("provider").toString(),std::move(qr)});
         }catch(const std::exception &){error=name+"二维码生成失败，请检查链接";return {};}
     }
     return links;
@@ -271,28 +307,20 @@ QVariantMap effectiveDrives(const QVariantMap &row,const QVariantMap &defaults){
 QImage compose(const QVariantMap &game,const QVariantMap &drives,const QImage &art,QString &error){
     auto links=driveCodes(drives,error);if(!error.isEmpty())return {};
     double r=art.isNull()?16./9:double(art.width())/art.height();
-    bool tall=r<1.22;
-    int left=tall?qBound(310,int(r*540),476):qBound(513,int(r*384),640);
-    int right=left+65,width=1168-right;
-    auto intro=game.value("summary").toString();
-    if(intro.trimmed().isEmpty())intro=game.value("note").toString();
-    bool metadata=intro.trimmed().isEmpty();
-    bool extended=!metadata&&(intro.size()>185||intro.count('\n')>5||r>2.1);
-    const int plateWidth=tall?width:left;
-    GameHeading heading(game.value("name").toString(),plateWidth-numberWidth(plateWidth,game)-38,plateWidth,true);
-    const int aliasHeight=game.value("aliases").toString().trimmed().isEmpty()?0:32;
-    const int extra=heading.below?heading.height+10:qMax(0,heading.height+aliasHeight-122);
-    const int top=tall?227+extra:extended?80:92;
-    const int footer=links.isEmpty()?0:238+(links.size()>3?180:0);
-    int artHeight=int(left/r+.5);
-    int leftEnd=(tall?600:(extended?318:194)+artHeight)+extra;
-    const int spanAfter=leftEnd-top+18;
-    Lines text;
-    if(!metadata)text.wrap(intro,width,extended?18:19,extended?27:29,spanAfter);
-    bool flowing=!metadata&&text.height>spanAfter;
-    int height=qMax(600,qMax(top+text.height+14+footer,leftEnd));
-    if(metadata&&tall)height=qMax(height,top+178+footer);
-    if(height>3000){error="简介过长，分享图超出 6000 像素高度限制。请使用文字分享。";return {};}
+    // Fit the two columns to the artwork, not to a fixed portrait placeholder.
+    const int left=qBound(360,int(r*482),610),right=left+84,width=1160-right;
+    auto intro=game.value("summary").toString().trimmed();
+    if(intro.isEmpty())intro=game.value("note").toString().trimmed();
+    const auto alias=game.value("aliases").toString().simplified();
+    const bool metadata=intro.isEmpty();
+    const bool wideCodes=links.size()>3;
+    GameHeading heading(game.value("name").toString(),width,width,true);
+    const int tagY=38+heading.height+(alias.isEmpty()?0:34)+13;
+    const int caption=tagY+(metadata?12:64),top=caption+48;
+    const int footer=links.isEmpty()||wideCodes?0:241;
+    const int artHeight=qMin(575,qRound(left/r));
+    const int content=qMax(104+artHeight+162,top+footer+(metadata?190:174)+20);
+    const int height=content+(wideCodes?244:0);
     QImage image(2400,height*2,QImage::Format_RGB32);
     if(image.isNull()){error="内存不足，请关闭其他应用后重试";return {};}
     image.fill(QColor("#edeee9"));
@@ -307,52 +335,43 @@ QImage compose(const QVariantMap &game,const QVariantMap &drives,const QImage &a
         p.save();p.setCompositionMode(QPainter::CompositionMode_Multiply);
         paintBrand(p,QRect(x,y,w,w*302/1000),drives);p.restore();
     };
-    int y=extended&&!tall?96:32;
-    QRect area(32,y,left,tall?(flowing?leftEnd:height)-60:artHeight);
+    logo(40,34,188);
+    p.fillRect(40,89,left,1,rule);
+    label(p,QRect(248,35,left-208,46),"GAME  SHARE",16,true,sub,Qt::AlignRight);
+    const QRect area(40,106,left,content-268);
     if(art.isNull()){
-        p.fillRect(area,QColor("#dce1d8"));logo(32+left/4,y+artHeight/2-left*75/1000,left/2);
+        p.fillRect(area,QColor("#dfe3dc"));
+        label(p,area,"暂无封面",22,true,sub,Qt::AlignHCenter);
     }else{
-        auto size=art.size().scaled(area.size(),Qt::KeepAspectRatio);
-        QRect rect(QPoint(),size);rect.moveCenter(area.center());p.drawImage(rect,art);
+        QRect fit(QPoint(),art.size().scaled(area.size(),Qt::KeepAspectRatio));
+        fit.moveCenter(area.center());
+        p.drawImage(fit,art);
     }
-    if(tall){
-        plate(p,right,20,width,game,heading,extra);
-        if(!metadata)badges(p,right,166+extra,width-164,game);
-        logo(1017,159+extra,151);
-    }else{
-        int py=y+artHeight+(extended?12:qBound(10,(qMin(height,leftEnd+55)-y-artHeight-extra-125)/2,44));
-        plate(p,32,py,left,game,heading,extra);
-        if(extended){
-            logo(32,23,180);label(p,QRect(228,30,left-196,42),"ADVICE's Game Library",15,true,sub,Qt::AlignRight);
-            badges(p,32,py+155+extra,left,game);
-            p.fillRect(right,37,7,23,yellow);label(p,QRect(right+17,26,width-17,43),"游戏简介   /   STORY",21,true);
-        }else{
-            if(!metadata)badges(p,right,38,width-161,game);
-            logo(1017,31,151);
-        }
-    }
+    drawNumber(p,QRect(40,content-153,left,123),game.value("number").toString());
+    heading.draw(p,right,26);
+    if(!alias.isEmpty())label(p,QRect(right,30+heading.height,width,31),alias,19,false,sub);
+    if(!metadata)badges(p,right,tagY,width,game);
+    p.fillRect(right,caption+3,6,24,yellow);
+    label(p,QRect(right+16,caption,102,30),metadata?"游戏资料":"游戏简介",21,true);
+    label(p,QRect(right+120,caption,104,30),metadata?"GAME":"STORY",16,true,sub);
+    p.fillRect(right+201,caption+15,width-201,1,rule);
+    const QRect body(right,top,width,content-footer-top-18);
     if(metadata){
-        int base=tall?166+extra:39;
-        p.fillRect(right,base,7,25,yellow);
-        label(p,QRect(right+19,base-9,width-170,43),"游戏资料   /   GAME",20,true);
-        int dy=qBound(50,(height-base-footer-69)/3,82);
         QStringList titles{"游戏类型","支持平台","游戏标签"};
         QStringList values{game.value("source").toString(),game.value("platform").toString(),game.value("tags").toString()};
+        const int dy=qMin(85,body.height()/3);
         for(int i=0;i<3;++i){
-            int lineY=base+49+i*dy;
+            const int lineY=top+i*dy;
             p.fillRect(right,lineY,width,1,rule);
             label(p,QRect(right,lineY,100,dy),titles[i],16,true,sub);
             label(p,QRect(right+111,lineY,width-111,dy),values[i].isEmpty()?"—":values[i],i==2?18:23,true);
         }
-    }else text.paint(p,right,top);
-    if(flowing&&!links.isEmpty()){
-        p.fillRect(32,height-footer,left,1,rule);
-        label(p,QRect(32,height-footer+35,left,110),"#"+game.value("number").toString(),91,true,ink,Qt::AlignLeft,true);
-        // The full title is already shown above. Keep the repeated footer legible.
-        const auto name=game.value("name").toString();
-        label(p,QRect(32,height-footer+142,left,48),QFontMetricsF(face(27,true)).elidedText(name,Qt::ElideRight,left),27,true,sub);
+    }else{
+        const int px=body.height()>=245?21:19;
+        excerpt(p,body,intro,px,px==21?34:30,ink);
     }
-    if(!links.isEmpty())qrPanel(p,right,height-footer,width,links,drives.value("code").toString());
+    if(!links.isEmpty())qrPanel(p,wideCodes?40:right,wideCodes?content:content-footer,
+                                wideCodes?1120:width,links,drives.value("code").toString());
     return image;
 }
 
@@ -360,10 +379,10 @@ QImage compose(const QVariantMap &game,const QVariantMap &drives,const QImage &a
 // Render one sheet at a time. Cover pixels never accumulate across sheets.
 using Entries=QList<QVariantMap>;
 using LoadArt=std::function<QImage(const QVariantMap &)>;
-QImage sheet(const Entries &items,int per,int page,int pages,const QVariantMap &drives,
+QImage sheet(const Entries &items,int per,int page,int pages,const QVariantMap &defaults,
              const LoadArt &load,QString &error){
     if(items.isEmpty()){error="请先选择游戏";return {};}
-    if(per==1)return compose(items.first(),effectiveDrives(items.first(),drives),load(items.first()),error);
+    const auto drives=per==1?effectiveDrives(items.first(),defaults):defaults;
     auto links=driveCodes(drives,error);
     if(!error.isEmpty())return {};
     QList<GameHeading> headings;
@@ -421,30 +440,12 @@ QImage sheet(const Entries &items,int per,int page,int pages,const QVariantMap &
         QString text=item.value("summary").toString();
         if(text.trimmed().isEmpty())text=item.value("note").toString();
         if(text.trimmed().isEmpty())text=item.value("aliases").toString();
-        if(text.trimmed().isEmpty()){
-            label(p,QRect(488,y+161,680,55),"按编号查找   /   #"+item.value("number").toString(),18,false,sub);
-        }else{
-            QFont f=face(20);QFontMetricsF fm(f);
-            p.setFont(f);p.setPen(sub);
-            QTextLayout layout(text.simplified(),f);QTextOption opt;
-            opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);layout.setTextOption(opt);
-            layout.beginLayout();
-            for(int j=0;j<3;++j){
-                auto line=layout.createLine();if(!line.isValid())break;
-                line.setLineWidth(680);
-                if(j==2)p.drawText(QPointF(488,y+164+j*29+line.ascent()),fm.elidedText(layout.text().mid(line.textStart()),Qt::ElideRight,680));
-                else line.draw(&p,QPointF(488,y+164+j*29));
-            }
-            layout.endLayout();
-        }
+        excerpt(p,QRect(488,y+162,680,89),text.simplified(),20,30,sub);
     }
     if(!links.isEmpty()){
         p.fillRect(32,foot,590,1,rule);
-        label(p,QRect(32,foot+25,590,50),"扫码进入网盘，按编号查找",28,true);
-        QStringList numbers;
-        for(const auto &item:items)numbers<<"#"+item.value("number").toString();
-        label(p,QRect(32,foot+81,590,60),numbers.join("   "),29,true,ink,Qt::AlignLeft,true);
-        label(p,QRect(32,foot+149,590,44),"ADVICE's Game Library   /   GAME SHARE",17,true,sub);
+        label(p,QRect(32,foot+44,590,54),per==1?"选择网盘，获取作品":"进入网盘后按编号查找",28,true);
+        label(p,QRect(32,foot+111,590,44),"ADVICE's Game Library   /   GAME COLLECTION",17,true,sub);
         qrPanel(p,652,foot,516,links,drives.value("code").toString());
     }
     return image;
@@ -646,7 +647,7 @@ int Share::check(const QString &dir){
         auto img=compose(titles[i],links,load(titles[i]),titleError);
         if(img.isNull()||!img.scaledToWidth(980,Qt::SmoothTransformation).save(folder.filePath(QString("title-%1.png").arg(i))))return 70;
     }
-    for(int size:{2,4,6}){
+    for(int size:{1,2,4,6}){
         QString error;
         auto img=sheet(samples.mid(0,size),size,0,2,data["drives"].toObject().toVariantMap(),load,error);
         if(img.isNull()||!img.save(folder.filePath(QString("collection-%1.png").arg(size))))return 54;
@@ -674,7 +675,9 @@ int Share::check(const QString &dir){
     writePages(true,scratch.path());
     if(!wait()||done!=2)return 59;
     auto files=QDir(destination).entryList({"*.png"},QDir::Files,QDir::Name);
-    if(files.size()!=2||QImageReader(destination+"/"+files.last()).size().height()!=1212)return 60;
+    const int codes=driveCodes(links,titleError).size();
+    const int expectedHeight=2*(94+270+(codes==0?14:codes>3?422:242));
+    if(files.size()!=2||QImageReader(destination+"/"+files.last()).size().height()!=expectedHeight)return 60;
     configure(1,2,false,false,false);
     if(!wait()||!drives.isEmpty()||ordered.first().contains("summary"))return 61;
     writePages(true,scratch.path());
@@ -702,8 +705,12 @@ int Share::check(const QString &dir){
 
 void Share::showBatch(QVariantList games,QVariantMap links){
     if(opened||games.isEmpty())return;
+    QSet<QString> seen;
     for(const auto &entry:games){
         auto row=entry.toMap();
+        const auto id=row.value("id").toString();
+        if(!id.isEmpty()&&seen.contains(id))continue;
+        if(!id.isEmpty())seen.insert(id);
         if(!row.isEmpty())original.append(row);
     }
     if(original.isEmpty())return;

@@ -10,7 +10,7 @@ Window {
     title:Qt.application.displayName+(managing?" · 选择游戏库":"")
     function openManager(){issue="";managing=true;pick(setup.recent?1:0)}
     function backHome(){if(!busy){issue="";managing=false;picker.forceActiveFocus()}}
-    Shortcut {sequence:"Escape";enabled:!root.busy;onActivated:if(root.managing)root.backHome();else root.close()}
+    Shortcut {sequence:"Escape";enabled:!root.busy;onActivated:if(root.matches.length)root.matches=[];else if(root.managing)root.backHome();else root.close()}
     color:"#e6e8e2"
     readonly property color sheet:"#f6f7f3"
     readonly property color ink:"#1b221f"
@@ -32,7 +32,12 @@ Window {
         folder.cursorPosition=0
     }
     onClosing:e=>{e.accepted=!busy;if(!busy)setup.canceled()}
-    Connections {target:setup;function onFailed(error){root.busy=false;root.issue=error}}
+    property var matches:[]
+    Connections {
+        target:setup
+        function onFailed(error){root.busy=false;root.issue=error}
+        function onChoices(paths){root.busy=false;root.matches=paths}
+    }
     Rectangle {width:parent.width;height:4;color:root.yellow
         Rectangle {x:parent.width/2;width:parent.width/4;height:4;color:"#00cdf7"}
         Rectangle {x:parent.width*.75;width:parent.width/4;height:4;color:"#f04ee9"}
@@ -96,8 +101,26 @@ Window {
             onClicked:root.submit()}
     }
     RolePicker {
-        id:picker;visible:!root.managing;anchors.fill:parent;anchors.topMargin:70
+        id:picker;visible:!root.managing;enabled:!root.busy&&!root.matches.length;anchors.fill:parent;anchors.topMargin:70
         onManage:root.openManager()
+    }
+    Rectangle {
+        visible:root.matches.length>0;anchors.fill:parent;anchors.topMargin:66;color:root.sheet
+        MouseArea {anchors.fill:parent}
+        Label {x:26;y:14;font.bold:true;font.pixelSize:19;text:root.managing?"选择要编辑的源库":"选择要浏览的卡片包或游戏库"}
+        Action {anchors.right:parent.right;anchors.rightMargin:26;y:10;text:"取消";onClicked:root.matches=[]}
+        ListView {
+            x:26;y:66;width:parent.width-52;height:parent.height-90;clip:true;spacing:6
+            model:root.matches
+            Basic.ScrollBar.vertical:Basic.ScrollBar {}
+            delegate:Action {
+                required property int index
+                required property string modelData
+                width:ListView.view.width-14;height:48
+                Label {anchors.fill:parent;anchors.margins:10;text:modelData;elide:Text.ElideMiddle}
+                onClicked:{const i=index;root.busy=true;root.matches=[];setup.chooseDrop(i)}
+            }
+        }
     }
     ResizeFrame {host:root}
     Component.onCompleted:pick(mode)

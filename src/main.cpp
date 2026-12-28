@@ -112,9 +112,9 @@ int main(int argc,char**argv){
     if(software)QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     QSurfaceFormat format=QSurfaceFormat::defaultFormat();format.setSwapInterval(1);QSurfaceFormat::setDefaultFormat(format);
     QGuiApplication app(argc,argv);
-    const QString incoming;
+    const QString incoming,previewSite;
 #else
-int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming){
+int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,const QString &previewSite){
     clockMs.start();
     app.setQuitOnLastWindowClosed(true);
     const auto options=app.arguments();
@@ -164,11 +164,12 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming)
         }
         if(bench)qInfo()<<"verified";
         site=":/viewer";
-    }else if(args.contains("--site"))site=QDir(args.value(args.indexOf("--site")+1)).absolutePath();
+    }else if(!previewSite.isEmpty())site=previewSite;
+    else if(args.contains("--site"))site=QDir(args.value(args.indexOf("--site")+1)).absolutePath();
     else {site=":";standalone=true;}
     #endif
     if(mobile)catalog.setMobile();
-    const bool loaded=!site.isEmpty()&&catalog.load(site,demo||(bench&&args.contains("--design")));
+    const bool loaded=!site.isEmpty()&&catalog.load(site,demo||(bench&&args.contains("--design")&&!args.contains("--fixture-art")));
     if(!loaded||!QImageReader::supportedImageFormats().contains("webp")){
         if(bench||demo)qWarning()<<"missing catalog or WebP";
         #ifdef Q_OS_WIN

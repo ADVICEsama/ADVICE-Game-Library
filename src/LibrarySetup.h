@@ -13,7 +13,7 @@ class LibrarySetup final : public QObject {
     Q_PROPERTY(QString recent READ recent CONSTANT)
     Q_PROPERTY(QString suggested READ suggested CONSTANT)
 public:
-    QString selected,incoming;
+    QString selected,incoming,previewSite;
     bool viewing=false;
     Q_INVOKABLE bool enterViewer(const QList<QUrl> &urls){
         if(working||viewing)return false;
@@ -27,6 +27,88 @@ public:
             incoming=path.absoluteFilePath();
         }
         viewing=true;emit ready();return true;
+    }
+    // Breadth first: prefer the folder dropped, then its nearest matching children.
+    // Never guess between backups, follow junctions or search the whole drive.
+    static QStringList targets(QString path,bool viewer){
+        const QFileInfo file(path);
+        if(file.isFile()){
+            if(viewer&&!file.suffix().compare("mmcards",Qt::CaseInsensitive))return {file.absoluteFilePath()};
+            if(file.fileName()!="games.json"&&file.fileName()!="games.js")return {};
+            path=file.absolutePath();
+        }
+        QDir base(path);
+        if(base.dirName().toLower()=="data"&&(base.exists("games.json")||base.exists("games.js")))base.cdUp();
+        if(!viewer&&base.dirName().toLower()=="site"&&base.exists("../data/games.json"))base.cdUp();
+        QStringList layer{base.absolutePath()};
+        int remaining=512;
+        for(int depth=0;depth<=3&&!layer.isEmpty();++depth){
+            QStringList hits,next;
+            for(const auto &dir:std::as_const(layer)){
+                QDir here(dir);
+                if(!viewer){
+                    if(QFileInfo(here.filePath("data/games.json")).isFile())hits<<dir;
+                }else if(QFileInfo(here.filePath("site/data/games.js")).isFile()){
+                    hits<<here.filePath("site");
+                }else if(QFileInfo(here.filePath("data/games.js")).isFile()){
+                    hits<<dir;
+                }else{
+                    const auto packs=here.entryList({"*.mmcards"},QDir::Files|QDir::Readable|QDir::NoSymLinks);
+                    for(const auto &name:packs)hits<<here.filePath(name);
+                }
+            }
+            if(!hits.isEmpty())return hits;
+            if(depth==3)break;
+            for(const auto &dir:std::as_const(layer)){
+                QDirIterator it(dir,QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks);
+                while(it.hasNext()){
+                    it.next();
+                    if(it.fileInfo().isJunction())continue;
+                    if(--remaining<0)throw QString("子目录过多，请拖入更具体的游戏库文件夹");
+                    next<<it.filePath();
+                }
+            }
+            layer=next;
+        }
+        return {};
+    }
+    QStringList candidates;
+    bool dropViewer=false;
+    Q_INVOKABLE void chooseDrop(int index){
+        if(working||index<0||index>=candidates.size())return;
+        const auto path=candidates.at(index);
+        candidates.clear();
+        if(!dropViewer){start(1,path,{},{});return;}
+        if(QFileInfo(path).isDir()){previewSite=path;enterViewer({});}
+        else enterViewer({QUrl::fromLocalFile(path)});
+    }
+    Q_INVOKABLE void drop(const QList<QUrl> &urls,bool viewer){
+        if(working||viewing)return;
+        candidates.clear();dropViewer=viewer;
+        const auto url=urls.value(0);
+        if(urls.size()!=1||!url.isLocalFile()||!url.host().isEmpty()||url.toLocalFile().isEmpty()){
+            emit failed("一次请拖入一个本地文件或文件夹");return;
+        }
+        working=true;
+        auto watcher=new QFutureWatcher<QStringList>(this);
+        connect(watcher,&QFutureWatcher<QStringList>::finished,this,[this,watcher]{
+            auto rows=watcher->result();watcher->deleteLater();working=false;
+            if(rows.value(0).isEmpty()){emit failed(rows.value(1));return;}
+            candidates=rows;
+            if(rows.size()==1)chooseDrop(0);
+            else emit choices(rows);
+        });
+        watcher->setFuture(QtConcurrent::run([url,viewer]()->QStringList{
+            const QFileInfo item(url.toLocalFile());
+            if(!item.exists()||!item.isReadable())return {{},"无法读取，请检查文件路径和权限"};
+            if(!viewer&&item.isFile()&&!item.suffix().compare("mmcards",Qt::CaseInsensitive))
+                return {{},".mmcards 是发布包。编辑请打开对应的源库文件夹，浏览请拖到左侧。"};
+            try{
+                auto matches=targets(item.absoluteFilePath(),viewer);
+                if(!matches.isEmpty())return matches;
+            }catch(const QString &e){return {{},e};}
+            return {{},viewer?"未找到 .mmcards 或可预览的游戏库，请检查所选文件夹":"未找到源库，请选择包含 data/games.json 的文件夹"};
+        }));
     }
     bool working=false;
     QString recent()const{return QSettings("MaoMaoOpen","Libraries").value("recent").toString();}
@@ -133,7 +215,7 @@ public:
         connect(watcher,&QFutureWatcher<QStringList>::finished,this,[this,watcher]{
             auto result=watcher->result();watcher->deleteLater();working=false;
             if(result[0].isEmpty()){emit failed(result[1]);return;}
-            selected=result[0];if(!QCoreApplication::arguments().contains("--qa-first-run"))QSettings("MaoMaoOpen","Libraries").setValue("recent",selected);emit ready();
+            selected=result[0];if(!QCoreApplication::arguments().contains("--qa-first-run")&&!QCoreApplication::arguments().contains("--qa-home-drop"))QSettings("MaoMaoOpen","Libraries").setValue("recent",selected);emit ready();
         });
         watcher->setFuture(QtConcurrent::run([=]()->QStringList{
             try{return {prepare(mode,path,title,source)};}catch(const QString &e){return {QString(),e};}
@@ -141,6 +223,7 @@ public:
         }));
     }
 signals:
+    void choices(QStringList paths);
     void ready();
     void failed(QString error);
     void canceled();

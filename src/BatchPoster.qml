@@ -83,7 +83,7 @@ Rectangle {
                         }
                     }
                     Label {visible:!mask.slim||poster.split;width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;color:root.dim;lineHeight:1.3
-                        text:poster.split?"下载入口不同，已按游戏分图。关闭二维码可合图。":!mask.intro?"仅展示公开资料和封面。":mask.format?"合图每部最多展示三行简介，逐张模式保留完整段落。":"每部游戏单独生成一张，保留完整简介。"}
+                        text:poster.split?"下载入口不同，已按游戏分图。关闭二维码可合图。":!mask.intro?"仅展示公开资料和封面。":"合集每部最多展示三行简介，超出部分以省略号标记。"}
                 }
             }
         }
@@ -93,12 +93,13 @@ Rectangle {
             Rectangle {width:parent.width;height:viewport.height;color:root.hover}
             Flickable {
                 id:viewport;width:parent.width;height:Math.max(36,right.height-126)
-                clip:true;contentWidth:picture.width;contentHeight:picture.height;boundsBehavior:Flickable.StopAtBounds
+                clip:true;contentWidth:Math.max(width,picture.width);contentHeight:Math.max(height,picture.height);boundsBehavior:Flickable.StopAtBounds
                 Image {
                     id:picture;property bool zoom:false
                     source:poster.preview;cache:false;asynchronous:true
                     onSourceChanged:{zoom=false;viewport.contentY=0;viewport.contentX=0}
-                    width:zoom?Math.max(viewport.width*1.5,850):viewport.width
+                    x:Math.max(0,(viewport.width-width)/2);y:Math.max(0,(viewport.height-height)/2)
+                    width:zoom?Math.max(viewport.width*1.5,850):Math.min(viewport.width,viewport.height*sourceSize.width/Math.max(1,sourceSize.height))
                     height:sourceSize.width>0?width*sourceSize.height/sourceSize.width:0
                     MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor
                         onClicked:function(mouse){

@@ -13,7 +13,7 @@ FocusScope {
         height:pair.height
         hoverEnabled:true
         focusPolicy:Qt.StrongFocus
-        readonly property bool lit:hovered||visualFocus||(viewer&&incoming.containsDrag)
+        readonly property bool lit:incoming.containsDrag?viewer===incoming.leftSide:hovered||visualFocus
         readonly property color fg:viewer?root.ink:"#f6f7ef"
         readonly property color subtle:viewer?"#536058":"#c5cec7"
         text:viewer?"观众端":"管理端"
@@ -55,7 +55,7 @@ FocusScope {
                 border.color:side.viewer?root.ink:side.lit?root.yellow:"#a7b0a8"
                 Row {anchors.centerIn:parent;spacing:14
                     Label {id:caption;height:24;font.bold:true;font.pixelSize:15;color:side.viewer||side.lit?root.ink:side.fg
-                        text:side.viewer?(incoming.containsDrag?"松开以导入":"进入观众端"):"进入管理端"}
+                        text:incoming.containsDrag&&side.lit?(side.viewer?"松开浏览":"松开管理"):(side.viewer?"进入观众端":"进入管理端")}
                     Glyph {symbol:"prev";rotation:180;width:18;ink:caption.color;anchors.verticalCenter:parent.verticalCenter}
                 }
             }
@@ -70,14 +70,22 @@ FocusScope {
     }
     Label {
         anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:18
-        text:root.issue||(incoming.containsDrag?"松开鼠标，使用观众端导入":"可将 .mmcards 文件直接拖入此窗口    ·    个人非商业使用免费，禁止倒卖")
+        width:parent.width-54;horizontalAlignment:Text.AlignHCenter
+        text:root.issue||(root.busy?"正在查找游戏库…":incoming.containsDrag?(incoming.leftSide?"松开以导入卡片包或预览文件夹":"松开以打开管理端源库"):"左侧拖入 .mmcards 或文件夹，右侧拖入源库文件夹    ·    个人非商业使用免费，禁止倒卖")
         color:root.issue?"#ad3628":root.dim;font.pixelSize:13
     }
     DropArea {
         id:incoming;anchors.fill:parent
-        onEntered:event=>{event.accepted=event.hasUrls;root.issue=""}
+        readonly property bool leftSide:drag.x<width/2
+        onEntered:event=>{event.accepted=!root.busy&&event.hasUrls;root.issue=""}
         onDropped:event=>{
-            if(event.hasUrls&&setup.enterViewer(event.urls))event.acceptProposedAction()
+            if(event.hasUrls&&!root.busy){
+                const viewer=event.x<width/2
+                if(!viewer)pick.manage()
+                root.busy=true
+                setup.drop(event.urls,viewer)
+                event.accept(Qt.CopyAction)
+            }
             else event.accepted=false
         }
     }

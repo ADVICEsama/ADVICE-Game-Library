@@ -34,12 +34,15 @@ Rectangle {
         Action {anchors.right:parent.right;anchors.rightMargin:9;y:8;width:36;height:36;text:"×";size:21;onClicked:poster.close()}
         Flickable {
             id:viewport;x:12;y:52;width:parent.width-24;height:parent.height-146
-            clip:true;contentWidth:picture.width;contentHeight:picture.height
+            clip:true;contentWidth:Math.max(width,picture.width);contentHeight:Math.max(height,picture.height)
             boundsBehavior:Flickable.StopAtBounds
             Image {
                 id:picture
                 property bool enlarged:false
-                width:viewport.width*(enlarged?Math.max(1.5,Math.min(3,1150/viewport.width)):1)
+                x:Math.max(0,(viewport.width-width)/2);y:Math.max(0,(viewport.height-height)/2)
+                width:enlarged?viewport.width*Math.max(1.5,Math.min(3,1150/viewport.width)):
+                               Math.min(viewport.width,viewport.height*sourceSize.width/Math.max(1,sourceSize.height))
+                onSourceChanged:{enlarged=false;viewport.contentX=0;viewport.contentY=0}
                 height:sourceSize.width?width*sourceSize.height/sourceSize.width:0
                 source:poster.preview;cache:false
                 MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor
@@ -59,8 +62,8 @@ Rectangle {
             text:poster.message+(poster.message.startsWith("PNG")?(picture.enlarged?"   ·   点击还原":"   ·   点击放大"):"")}
         Row {anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:13;spacing:10
             enabled:!!poster.preview&&!poster.busy
-            Action {icon:"save";text:"保存图片";width:Math.min(145,(box.width-36)/2);height:43;onClicked:poster.output(true)}
-            Action {icon:poster.android?"share":"copy";text:poster.android?"分享到其他应用":"复制图片";size:poster.android?13:14;width:Math.min(155,(box.width-36)/2);height:43;selected:true;onClicked:poster.output(false)}
+            Command {symbol:"save";title:"保存图片";width:Math.min(145,(box.width-36)/2);height:43;onClicked:poster.output(true)}
+            Command {symbol:poster.android?"share":"copy";title:poster.android?"分享到其他应用":"复制图片";size:poster.android?13:14;width:Math.min(155,(box.width-36)/2);height:43;selected:true;onClicked:poster.output(false)}
         }
     }
 }
