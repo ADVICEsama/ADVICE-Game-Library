@@ -1,0 +1,340 @@
+#pragma once
+#include "Catalog.h"
+#include "CardPack.h"
+#include "MobileCards.h"
+#include <QQuickImageProvider>
+#include <QImageReader>
+#ifdef Q_OS_WIN
+#include <commdlg.h>
+#endif
+class CardImages final: public QQuickImageProvider {
+public:
+    QReadWriteLock lock;
+    cards::Index images;
+    CardImages():QQuickImageProvider(Image,ForceAsynchronousImageLoading){}
+    QImage requestImage(const QString &id,QSize *actual,const QSize &target) override {
+        QByteArray bytes;
+        {QReadLocker guard(&lock);bytes=images.value(id.section('/',1));}
+        if(bytes.isEmpty())return {};
+        QBuffer buffer(&bytes);buffer.open(QIODevice::ReadOnly);QImageReader r(&buffer);
+        auto s=r.size();if(s.isEmpty()||qint64(s.width())*s.height()>32000000)return {};
+        if(actual)*actual=s;
+        if(target.width()>0&&target.width()<s.width())r.setScaledSize(s.scaled(target.width(),8192,Qt::KeepAspectRatio));
+        return r.read();
+    }
+};
+class Reader final: public QObject{
+    Q_OBJECT
+    Q_PROPERTY(bool accepted MEMBER accepted NOTIFY changed)
+    Q_PROPERTY(bool visible MEMBER visible NOTIFY changed)
+    Q_PROPERTY(bool restoring MEMBER restoring NOTIFY changed)
+    Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
+    Q_PROPERTY(bool requiredPack READ requiredPack NOTIFY changed)
+    Q_PROPERTY(QString file MEMBER file NOTIFY changed)
+    Q_PROPERTY(QString message MEMBER message NOTIFY changed)
+    Q_PROPERTY(bool saved READ saved NOTIFY changed)
+    Q_PROPERTY(bool high MEMBER high NOTIFY changed)
+    Catalog &model;
+    CardImages *provider;
+    QString selected,cache,file,message;
+    bool restoring=false,autoLoad=false,accepted=false,visible=false,busy=false,high=true,unlocked=false,testing=false;
+    QTimer poll;
+    QThread *worker=nullptr;
+    QJsonObject document;
+    bool editing=false,choosing=false;
+    QString pendingExport;
+    mobile::Selection selection;
+    void finishEdit(const QString &error){
+        busy=false;choosing=false;
+        if(!pendingExport.isEmpty()){QFile::remove(pendingExport);pendingExport.clear();}
+        emit changed();emit editFinished(error);
+    }
+#ifdef Q_OS_ANDROID
+    void selectDocument(const QString &path){
+        choosing=true;
+        auto title=QStringLiteral("游戏卡片-")+QDateTime::currentDateTime().toString("yyyyMMdd-HHmm")+".mmcards";
+        QJniObject::callStaticMethod<void>("cn/maomao/library/viewer/ViewerActivity","editDocument",
+            "(Ljava/lang/String;Ljava/lang/String;)V",QJniObject::fromString(path).object<jstring>(),QJniObject::fromString(title).object<jstring>());
+    }
+    void checkDocument(){
+        auto result=QJniObject::callStaticObjectMethod("cn/maomao/library/viewer/ViewerActivity","takeEditResult","()Ljava/lang/String;").toString();
+        if(result.isEmpty())return;
+        if(pendingExport.isEmpty()){
+            choosing=false;
+            if(!result.startsWith("content://")){busy=false;emit changed();emit coverSelected(result);return;}
+            auto picked=std::make_shared<mobile::Selection>();
+            auto preview=std::make_shared<QString>();
+            worker=QThread::create([result,picked,preview]{
+                try{
+                    mobile::cover(picked->game,picked->files,result);
+                    auto thumb=picked->game["cover"].toObject()["thumb"].toString();
+                    *preview="data:image/jpeg;base64,"+QString::fromLatin1(picked->files.value(thumb).toBase64());
+                }catch(const QString &s){*preview="error"+s;}catch(...){*preview="error图片处理失败";}
+            });
+            connect(worker,&QThread::finished,this,[this,picked,preview]{
+                worker->deleteLater();worker=nullptr;
+                if(!preview->startsWith("error"))selection=*picked;
+                busy=false;emit changed();emit coverSelected(*preview);
+            });
+            worker->start();return;
+        }
+        finishEdit(result=="ok"?QString():result=="cancel"?"已取消导出":"导出失败，请检查文件夹和剩余空间。");
+    }
+#endif
+    void writeDocument(QString id,QVariantMap values,bool remove,QString uri,QString password){
+        if(busy||!editing)return;
+        const bool exporting=!password.isEmpty();
+        if(!unlocked&&(!requiredPack()||saved()||exporting||remove||!id.isEmpty())){
+            emit editFinished("请先打开本地游戏库。");return;
+        }
+        busy=true;emit changed();
+        struct Job {QJsonObject doc;cards::Index files;QString error;QByteArray json;};
+        auto job=std::make_shared<Job>();
+        job->doc=unlocked?document:mobile::emptyLibrary();
+        if(exporting&&!values.isEmpty()){
+            auto profile=job->doc["profile"].toObject();
+            for(QString key:{"notice","disclaimer","adultOnly"})
+                if(values.contains(key))profile[key]=QJsonValue::fromVariant(values.value(key));
+            job->doc["profile"]=profile;
+        }
+        if(unlocked){QReadLocker guard(&provider->lock);job->files=provider->images;}
+        if(exporting)pendingExport=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/export-"+QUuid::createUuid().toString(QUuid::Id128)+".mmcards";
+#ifdef Q_OS_WIN
+        if(exporting)pendingExport=cache+".export";
+#endif
+        worker=QThread::create([job,id,values,remove,uri,password,exporting,chosen=selection,path=exporting?pendingExport:cache]{
+            try{
+                if(!exporting)mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
+                job->json=mobile::payload(job->doc);
+                job->files["data/games.js"]=job->json;
+                mobile::write(path,job->files,password);
+                job->files.remove("data/games.js");
+            }catch(const QString &why){job->error=why;}catch(...){job->error="保存未完成，请检查剩余空间。";}
+        });
+        connect(worker,&QThread::finished,this,[this,job,exporting]{
+            worker->deleteLater();worker=nullptr;
+            if(!job->error.isEmpty()){finishEdit(job->error);return;}
+            if(exporting){
+#ifdef Q_OS_ANDROID
+                selectDocument(pendingExport);return;
+#else
+                pendingExport.clear();
+#endif
+            }else{
+                document=job->doc;
+                {QWriteLocker guard(&provider->lock);provider->images.swap(job->files);}
+                model.parse("image://cards/"+QUuid::createUuid().toString(QUuid::Id128)+"/",job->json,false);
+                if(!unlocked)model.acceptNotice();
+                unlocked=true;accepted=true;visible=false;selected.clear();file.clear();message.clear();emit imported();
+            }
+            finishEdit({});
+        });
+        worker->start();
+    }
+    void choose(const QString &path){
+        selected=path;file=path.startsWith("content://")?"其他应用传入的卡片包":QFileInfo(path).fileName();
+        message.clear();visible=true;emit changed();emit fileSelected();
+    }
+public:
+    Reader(Catalog &m,CardImages *images,bool test,bool loadLocal=false,const QString &qaCache={},const QString &incoming={}):model(m),provider(images),testing(test){
+        cache=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/cards/current.mmcards";
+        accepted=model.shell||model.noticeAccepted();
+        visible=!accepted||requiredPack();
+        if(test&&!qaCache.isEmpty()){testing=false;cache=qaCache;}
+        autoLoad=loadLocal||requiredPack();
+        if(!incoming.isEmpty()){
+            // An explicit file takes precedence over the remembered pack.
+            visible=true;
+            QTimer::singleShot(0,this,[this,incoming]{choose(incoming);});
+        }else if(accepted&&saved()&&autoLoad)useLast();
+        refresh(model.option("highRefresh",1));
+#ifdef Q_OS_ANDROID
+        const auto check=[this]{
+            if(choosing){checkDocument();return;}
+            if(busy||editing)return;
+            auto value=QJniObject::callStaticObjectMethod("cn/maomao/library/viewer/ViewerActivity","takeIncoming","()Ljava/lang/String;").toString();
+            if(!value.isEmpty()){waiting=false;choose(value);return;}
+            if(!waiting)return;
+            auto path=QJniObject::callStaticObjectMethod("cn/maomao/library/viewer/ViewerActivity","result","()Ljava/lang/String;").toString();
+            if(!path.isEmpty()){waiting=false;if(path!="-")choose(path);}
+        };
+        connect(&poll,&QTimer::timeout,this,check);
+        auto wake=[this,check]{QTimer::singleShot(0,this,check);};
+        connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,wake);
+        connect(qGuiApp,&QGuiApplication::focusWindowChanged,this,wake);
+        connect(this,&Reader::imported,this,wake);
+        wake();poll.start(300);
+#endif
+    }
+    Q_INVOKABLE QVariantMap draft(const QString &id){
+        if(busy||!accepted||(!unlocked&&(!requiredPack()||saved())))return {};
+        auto doc=unlocked?document:mobile::emptyLibrary();
+        QVariantMap item;
+        if(!id.isEmpty()){
+            for(auto value:doc["games"].toArray()){
+                auto game=value.toObject();
+                if(game["id"].toString()==id){item=game.toVariantMap();break;}
+            }
+            if(item.isEmpty())return {};
+        }
+        auto sources=doc["sources"].toObject();
+        if(sources.isEmpty())sources=mobile::emptyLibrary()["sources"].toObject();
+        QVariantMap labels;
+        for(auto i=sources.begin();i!=sources.end();++i)labels[i.key()]=i.value().toObject()["label"].toString(i.key());
+        auto src=item.value("source").toString();
+        if(!src.isEmpty()&&!labels.contains(src))labels[src]=src;
+        QFile f(":/taxonomy.json");f.open(QIODevice::ReadOnly);
+        editing=true;
+        return {{"item",item},{"sources",labels},{"tags",QJsonDocument::fromJson(f.readAll()).object().toVariantMap()}};
+    }
+    Q_INVOKABLE void endEdit(){if(!busy){editing=false;selection={};}}
+    Q_INVOKABLE void pickCover(){
+#ifdef Q_OS_ANDROID
+        if(editing&&!busy){busy=true;emit changed();selectDocument({});}
+#endif
+    }
+    Q_INVOKABLE void saveGame(QString id,QVariantMap values,bool remove,QString uri){
+        writeDocument(id,values,remove,uri,{});
+    }
+    Q_INVOKABLE void exportCards(QString password,QVariantMap settings){
+        if(settings.value("notice").toString().size()>500||settings.value("disclaimer").toString().size()>1500){
+            emit editFinished("公告最多 500 字，免责声明最多 1500 字。");return;
+        }
+        if(password.trimmed().size()<4||password.size()>128){emit editFinished("请设置 4 至 128 个字符的口令。");return;}
+        writeDocument({},settings,false,{},password);
+    }
+    bool waiting=false;
+    ~Reader(){if(worker){worker->wait();delete worker;}}
+    bool saved()const{return !testing&&QFileInfo(cache).isFile();}
+    bool requiredPack()const{return model.shell&&!unlocked;}
+    Q_INVOKABLE void refresh(bool enable){
+        high=enable;
+#ifdef Q_OS_ANDROID
+        QJniObject::callStaticMethod<void>("cn/maomao/library/viewer/ViewerActivity","setHigh","(Z)V",jboolean(enable));
+#endif
+        model.remember("highRefresh",enable);emit changed();
+    }
+    Q_INVOKABLE void consent(){
+        accepted=true;if(!requiredPack())model.acceptNotice();
+        if(!unlocked&&autoLoad&&saved()&&selected.isEmpty()){useLast();return;}
+        visible=requiredPack()||!selected.isEmpty();emit changed();
+    }
+    Q_INVOKABLE void open(){if(busy)return;selected.clear();file.clear();message.clear();visible=true;emit changed();}
+    Q_INVOKABLE void cancel(){
+        if(busy)return;
+        if(!accepted||requiredPack()){QCoreApplication::quit();return;}
+        visible=false;emit changed();
+    }
+    Q_INVOKABLE void useLast(){if(!busy&&saved()&&accepted){selected=cache;visible=true;file.clear();unlock({});}}
+#ifdef Q_OS_WIN
+    Q_INVOKABLE bool dropPack(const QList<QUrl> &urls){
+        if(!visible||busy||!accepted)return false;
+        auto reject=[this](const QString &reason){message=reason;emit changed();return false;};
+        if(urls.size()!=1)return reject("请一次只拖入一个 .mmcards 卡片包。");
+        const auto &url=urls.first();
+        if(!url.isLocalFile()||!url.host().isEmpty())
+            return reject("请先下载卡片包，再从本机文件夹拖入。");
+        const QFileInfo info(url.toLocalFile());
+        if(info.suffix().compare("mmcards",Qt::CaseInsensitive)!=0)
+            return reject("请选择扩展名为 .mmcards 的游戏卡片包。");
+        if(!info.isFile()||!info.isReadable())
+            return reject("无法读取该文件，请确认下载完成后重试。");
+        // As with the file picker, selecting a file does not unlock or replace the local library.
+        choose(info.absoluteFilePath());
+        return true;
+    }
+#endif
+    Q_INVOKABLE void select(){
+        if(!accepted||busy)return;
+#ifdef Q_OS_ANDROID
+        waiting=true;
+        QJniObject::callStaticMethod<void>("cn/maomao/library/viewer/ViewerActivity","selectPack","()V");
+#else
+        wchar_t path[32768]={};OPENFILENAMEW dlg{};dlg.lStructSize=sizeof(dlg);
+        dlg.hwndOwner=GetActiveWindow();dlg.lpstrFile=path;dlg.nMaxFile=32768;
+        dlg.lpstrFilter=L"猫猫游戏卡片 (*.mmcards)\0*.mmcards\0所有文件\0*.*\0\0";
+        dlg.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+        if(GetOpenFileNameW(&dlg))choose(QString::fromWCharArray(path));
+#endif
+    }
+    void simulateIncoming(const QString &path){if(testing){accepted=false;choose(path);}}
+    void testOpen(const QString &path,const QString &pass){selected=path;unlock(pass);}
+    Q_INVOKABLE void unlock(QString password){
+        if(!accepted||busy||selected.isEmpty())return;
+        busy=true;restoring=password.isEmpty()&&selected==cache;message=restoring?"正在打开本地卡片…":"正在校验口令和卡片资料…";emit changed();
+        auto data=std::make_shared<cards::Index>();auto issue=std::make_shared<QString>();
+        auto raw=std::make_shared<QJsonObject>();
+        worker=QThread::create([path=selected,password,data,issue,raw,dest=cache,test=testing]{
+            try{
+                QString src=path;
+#ifdef Q_OS_ANDROID
+                QTemporaryFile temp;
+                if(path.startsWith("content://")){
+                    if(!temp.open())throw QStringLiteral("缓存空间不足");
+                    src=temp.fileName();temp.close();
+                    if(!QJniObject::callStaticMethod<jboolean>("cn/maomao/library/viewer/ViewerActivity","copyPack","(Ljava/lang/String;Ljava/lang/String;)Z",
+                        QJniObject::fromString(path).object<jstring>(),QJniObject::fromString(src).object<jstring>()))
+                        throw QStringLiteral("无法读取，请先下载完整文件，再用「选择卡片包」打开。");
+                }
+#endif
+                QFile f(src);if(!f.open(QIODevice::ReadOnly)||f.size()>97*1024*1024)
+                    throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
+                auto encrypted=f.readAll();f.close();
+                QByteArray key;
+                const auto wipe=qScopeGuard([&]{key.fill(0);});
+                if(src==dest&&encrypted.startsWith("MMLOCAL1")){
+                    cards::ensure(encrypted.size()>12);
+                    auto n=qFromBigEndian<quint32>(encrypted.constData()+8);
+                    cards::ensure(n&&n<=16384&&encrypted.size()>12+n);
+                    if(password.isEmpty())key=cards::protect(encrypted.mid(12,n),false);
+                    encrypted.remove(0,12+n);
+                }
+                if(!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
+                if(password.isEmpty()&&key.size()!=32)throw QStringLiteral("请用原口令解锁本地卡片一次，之后将自动打开。");
+                *data=cards::unpack(encrypted,password,&key);
+                auto json=data->value("data/games.js").trimmed();
+                if(json.endsWith(';'))json.chop(1);
+                auto doc=QJsonDocument::fromJson(json.mid(json.indexOf('=')+1)).object();
+                *raw=doc;
+                auto games=doc["games"].toArray();
+                cards::ensure(doc["games"].isArray()&&games.size()<=50000);
+                for(auto game:games){
+                    const auto obj=game.toObject();
+                    cards::ensure(!obj["id"].toString().isEmpty()&&!obj["name"].toString().isEmpty());
+                    for(auto field:{"thumb","full"}){
+                        auto ref=obj["cover"].toObject()[field].toString();
+                        cards::ensure(ref.isEmpty()||data->contains(ref));
+                    }
+                }
+                if(!test&&!password.isEmpty()){
+                    const auto wrapped=cards::protect(key,true);
+                    if(wrapped.isEmpty())throw QStringLiteral("无法保存本机凭据，请检查系统密钥存储。");
+                    const auto header="MMLOCAL1"+cards::number(wrapped.size())+wrapped;
+                    QSaveFile out(dest);
+                    if(!QDir().mkpath(QFileInfo(dest).absolutePath())||!out.open(QIODevice::WriteOnly)||out.write(header)!=header.size()||out.write(encrypted)!=encrypted.size()||!out.commit())
+                        throw QStringLiteral("无法保存加密包，请检查本机空间。");
+                }
+            }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
+        });
+        connect(worker,&QThread::finished,this,[this,data,issue,raw]{
+            worker->deleteLater();worker=nullptr;busy=false;message=*issue;
+            if(restoring&&!message.isEmpty())file="本地卡片包";
+            restoring=false;
+            if(message.isEmpty()){
+                document=*raw;
+                auto payload=data->take("data/games.js");
+                {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}
+                model.parse("image://cards/"+QUuid::createUuid().toString(QUuid::Id128)+"/",payload,false);
+                unlocked=true;accepted=model.noticeAccepted();visible=!accepted;selected.clear();file.clear();message.clear();emit imported();
+            }
+            emit changed();
+        });
+        worker->start();
+    }
+signals:
+    void changed();
+    void imported();
+    void fileSelected();
+    void editFinished(QString error);
+    void coverSelected(QString result);
+};

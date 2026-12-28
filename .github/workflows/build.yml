@@ -1,0 +1,108 @@
+name: Build and draft release
+on:
+  push:
+    branches: [main]
+    tags: ['v5.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maomao-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'android-release' || 'test-build' }}
+    env:
+      RELEASE_BUILD: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check source and release tag
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_BUILD -eq 'true') {
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+            if ($LASTEXITCODE) { throw 'Release must be from main' }
+            $tag = $env:GITHUB_REF_NAME
+            ./scripts/check.ps1 -Tag $tag -Release
+          } else {
+            [xml]$manifest = Get-Content src/android/AndroidManifest.xml -Raw
+            $tag = 'v' + $manifest.manifest.versionName
+            ./scripts/check.ps1 -Tag $tag
+          }
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: ./scripts/ci-setup.ps1
+      - name: Compile Windows x64
+        run: ./scripts/build.cmd
+      - name: Compile Android ARM64
+        run: ./android-build.cmd arm64-v8a android_arm64_v8a
+      - name: Compile Android ARMv7
+        run: ./android-build.cmd armeabi-v7a android_armv7
+      - name: Test packaging with ephemeral Android key
+        if: env.RELEASE_BUILD != 'true'
+        run: ./scripts/assemble.ps1 -Tag $env:BUILD_TAG -BuildDir $env:BUILD_DIR -CrtDir $env:CRT_DIR -Output $env:MAOMAO_OUT
+      - name: Sign Android release and test both platforms
+        if: env.RELEASE_BUILD == 'true'
+        env:
+          MAOMAO_KEYSTORE_B64: ${{ secrets.MAOMAO_KEYSTORE_B64 }}
+          MAOMAO_SIGN_PASSWORD: ${{ secrets.MAOMAO_SIGN_PASSWORD }}
+          MAOMAO_SIGNER_SHA256: ${{ vars.MAOMAO_SIGNER_SHA256 }}
+        run: ./scripts/assemble.ps1 -Release -Tag $env:BUILD_TAG -BuildDir $env:BUILD_DIR -CrtDir $env:CRT_DIR -Output $env:MAOMAO_OUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-packages
+          path: ${{ runner.temp }}/maomao/assets/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-packages
+          path: assets
+      - name: Verify exact files and write draft only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          files=(Demo.mmcards LICENSE THIRD_PARTY_NOTICES.md "ADVICE-Game-Library-Desktop-Windows-x64-$tag.7z" "ADVICE-Game-Library-Android-ARM-$tag.apk")
+          (
+            cd assets
+            sha256sum --binary "${files[@]}" | sed 's/ \*/  /' | sort > ../expected
+            sed 's/\r$//' SHA256SUMS.txt | sort | diff -u ../expected -
+            test "$(find . -type f | wc -l)" -eq 6
+          )
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release already exists for $tag. Inspect it before retrying."
+            exit 1
+          fi
+          opts=(--draft --verify-tag --title "猫猫游戏库 · ADVICE's Game Library $tag" --notes-file "docs/releases/$tag.md")
+          if [[ "$tag" == *-* ]]; then opts+=(--prerelease); fi
+          gh release create "$tag" "${opts[@]}" assets/*

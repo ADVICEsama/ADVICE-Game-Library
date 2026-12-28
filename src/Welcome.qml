@@ -1,0 +1,84 @@
+import QtQuick
+import QtQuick.Controls.Basic as Basic
+Rectangle {
+    id:gate;objectName:"noticeGate"
+    color:root.color
+    focus:true
+    Connections {target:reader;function onChanged(){if(!reader.accepted){password.clear();viewport.contentY=0;gate.forceActiveFocus()}}}
+    readonly property bool desktop:Qt.platform.os==="windows"&&!Qt.application.arguments.includes("--mobile")
+    Connections {target:reader;function onFileSelected(){
+        password.clear()
+        if(gate.desktop&&reader.accepted)password.forceActiveFocus()
+        else {gate.forceActiveFocus();Qt.inputMethod.hide()}
+    }}
+    MouseArea {anchors.fill:parent;onWheel:w=>w.accepted=true}
+    Rectangle {width:parent.width;height:3;color:root.yellow}
+    Flickable {
+        id:viewport
+        anchors.fill:parent;anchors.topMargin:gate.desktop?52:0;clip:true
+        contentHeight:Math.max(height,card.y+card.height+18);boundsBehavior:Flickable.StopAtBounds
+        Rectangle {
+            id:card;width:Math.min(478,parent.width-28);height:form.height+48
+            anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(16,(gate.height-height)*.5-(gate.desktop?52:0))
+            color:root.sheet;border.color:root.line
+            Rectangle {height:4;width:parent.width;color:root.yellow
+                Rectangle {x:parent.width*.42;width:parent.width*.29;height:4;color:"#00d5ff"}
+                Rectangle {x:parent.width*.71;width:parent.width*.29;height:4;color:"#fc54f6"}
+            }
+            Column {
+                id:form;x:22;y:24;width:parent.width-44;spacing:18
+                Row {spacing:10
+                    Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;width:34;height:34}
+                    Label {text:reader.accepted?Qt.application.displayName:catalog.profile.title||Qt.application.displayName;width:form.width-44;height:34;font.bold:true;font.pixelSize:21;fontSizeMode:Text.HorizontalFit;minimumPixelSize:14;elide:Text.ElideRight}
+                }
+                Notice {visible:!reader.accepted;width:parent.width}
+                Notice {softwareOnly:true;visible:reader.accepted&&!reader.restoring;width:parent.width}
+                Column {visible:reader.accepted;width:parent.width;spacing:12
+                    Label {text:"导入游戏卡片";font.bold:true;font.pixelSize:20}
+                    Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?"请输入分享者提供的口令。导入成功后，新的加密包将替换本机保存的上一份包。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
+                    Command {
+                        visible:gate.desktop;width:parent.width;height:84;stacked:true;extent:24;symbol:"source"
+                        title:packDrop.containsDrag?"松开以选择卡片包":reader.file?"拖入其他 .mmcards 文件，或点击重新选择":"拖入 .mmcards 文件，或点击选择卡片包"
+                        selected:packDrop.containsDrag;enabled:!reader.busy;onClicked:reader.select()
+                    }
+                    Row {spacing:8;visible:!gate.desktop||reader.saved
+                        Command {visible:!gate.desktop;title:"选择卡片包";symbol:"source";enabled:!reader.busy;onClicked:reader.select()}
+                        Action {visible:reader.saved;text:"打开本地库";enabled:!reader.busy;onClicked:reader.useLast()}
+                    }
+                    Command {visible:!gate.desktop&&reader.requiredPack&&!reader.saved&&!reader.file;enabled:!reader.busy
+                        width:parent.width;height:46;symbol:"plus";title:"新建游戏库 · 添加第一部游戏";onClicked:root.startEdit("",false)}
+                    Label {visible:!!reader.file;width:parent.width;elide:Text.ElideMiddle;text:reader.file;font.bold:true}
+                    Basic.TextField {id:password;objectName:"cardPassword";width:parent.width;height:46;visible:!!reader.file;enabled:!reader.busy
+                        placeholderText:"输入卡片包口令";echoMode:TextInput.Password;maximumLength:128
+                        color:root.ink;placeholderTextColor:root.dim;selectByMouse:true
+                        background:Rectangle {color:root.color;border.color:password.activeFocus?root.ink:root.line}
+                        onAccepted:if(text.length>=4)reader.unlock(text)
+                    }
+                    Label {text:reader.message;visible:!!text;width:parent.width;wrapMode:Text.Wrap;color:reader.busy?root.dim:catalog.dark?"#ffab9e":"#ad3828"}
+                }
+                Row {width:parent.width;spacing:8
+                    Action {width:Math.floor(parent.width*.30);height:46;text:reader.accepted&&!reader.requiredPack?"取消":"退出";enabled:!reader.busy;onClicked:reader.cancel()}
+                    Action {width:parent.width-parent.spacing-Math.floor(parent.width*.30);height:46;selected:true
+                        objectName:"noticeContinue"
+                        text:!reader.accepted?(catalog.profile.adultOnly?"我已满 18 周岁":"我已阅读，继续"):reader.busy?"校验中…":"解锁并打开"
+                        enabled:!reader.busy&&(!reader.accepted||!!reader.file&&password.text.length>=4)
+                        onClicked:if(reader.accepted){Qt.inputMethod.hide();reader.unlock(password.text)}else reader.consent()
+                    }
+                }
+            }
+        }
+    }
+    DropArea {
+        id:packDrop;anchors.fill:parent;enabled:gate.desktop&&!reader.busy
+        keys:["text/uri-list"]
+        onEntered:drag=>{
+            drag.accepted=drag.hasUrls&&!!(drag.supportedActions&Qt.CopyAction)
+            if(drag.accepted)drag.action=Qt.CopyAction
+        }
+        onDropped:drop=>{
+            if(reader.dropPack(drop.urls))drop.accept(Qt.CopyAction)
+            else drop.accepted=false
+        }
+    }
+    Component.onCompleted:forceActiveFocus()
+}

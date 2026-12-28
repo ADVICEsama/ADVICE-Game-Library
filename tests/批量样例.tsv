@@ -1,0 +1,13 @@
+编号	名称	类型	备注
+81001	星河来信	slg
+81002	纸灯小镇	slg
+81003	A Voyage to the Moon	act	测试版本 1.0
+81004	云端邮局	act	跨列测试
+81005	青空日记	slg
+81006	星轨旅人	rpg
+编号	名称	类型	备注
+81006	星轨旅人	rpg
+81007	落日航线	slg
+81008	雾海灯塔	qaextra	自定义类型
+81009	浮岛花园	slg	双端，Fixture-Both
+81010	星光车站	slg	Fixture-End

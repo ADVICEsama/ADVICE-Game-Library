@@ -1,0 +1,101 @@
+#include "Store.h"
+#include <QGuiApplication>
+using namespace native;
+static void translationChecks(){
+    QTcpServer server;
+    require(server.listen(QHostAddress::LocalHost,0),"mock server");
+    bool valid=false,partial=false;
+    QObject::connect(&server,&QTcpServer::newConnection,&server,[&]{
+        auto socket=server.nextPendingConnection();
+        QObject::connect(socket,&QTcpSocket::readyRead,socket,[&,socket]{
+            QByteArray bytes=socket->peek(socket->bytesAvailable());int i=bytes.indexOf("\r\n\r\n");
+            if(i<0)return;
+            auto body=QJsonDocument::fromJson(bytes.mid(i+4)).object();
+            if(body.isEmpty())return;
+            socket->readAll();
+            auto msg=body["messages"].toArray().last().toObject()["content"].toString();
+            auto rows=QJsonDocument::fromJson(msg.toUtf8()).object()["lines"].toArray();
+            valid=rows.size()==3&&!msg.contains("private")&&!msg.contains("https:")&&msg.contains("旅")&&msg.contains("출발")&&msg.contains("voyage");
+            Arr parts{Obj{{"id",0},{"text","开始旅程。"}},Obj{{"id",2},{"text","旅行。"}},Obj{{"id",3},{"text","出发。"}}};
+            if(partial)parts.removeLast();
+            auto answer=QString::fromUtf8(compact(Obj{{"lines",parts}}));
+            auto out=compact(Obj{{"choices",Arr{Obj{{"finish_reason","stop"},{"message",Obj{{"content",answer}}}}}}});
+            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+QByteArray::number(out.size())+"\r\n\r\n"+out);
+            socket->disconnectFromHost();
+        });
+    });
+    Obj credentials{{"ai",Obj{{"apiKey","test"},{"baseUrl",QString("http://127.0.0.1:%1").arg(server.serverPort())}}}};
+    Obj data{{"summary","The voyage.\n\n旅です。\n출발합니다.\nhttps://example.org/secret\n"},{"note","private"}};
+    const auto result=assistant("ai/translate",data,{},credentials);
+    require(valid&&result["translation"]=="开始旅程。\n\n旅行。\n出发。\nhttps://example.org/secret\n","translation lines");
+    partial=true;
+    bool rejected=false;
+    try{assistant("ai/translate",data,{},credentials);}catch(const QString &){rejected=true;}
+    require(rejected,"translation partial");
+}
+static void runChecks(){
+    translationChecks();
+    require(imageLinks("",{"https://example.org/i?a=1&b=2","file:///C:/pic.jpg"},"https://example.org/i?a=1&b=2")==QStringList{"https://example.org/i?a=1&b=2"},"drag URL");
+    require(imageLinks("<img src='blob:temporary'>",{"https://example.org/post"},"").isEmpty(),"temporary image");
+    require(imageLinks("",{},"javascript:alert('test')\nfile:///C:/test.jpg").isEmpty(),"invalid schemes");
+    QTemporaryDir fixture(QCoreApplication::applicationDirPath()+"/qa-store-XXXXXX");
+    require(fixture.isValid(),"temp");
+    auto root=fixture.path();
+    auto path=root+"/data/games.json";
+    Obj library{{"schemaVersion",2},{"games",Arr{}},{"sources",Obj{{"S1",Obj{{"label","QA"}}}}}};
+    write(path,compact(library));
+    Obj settings{{"ai",Obj{{"apiKey","secret-canary"}}}};
+    write(root+"/data/settings.json",compact(settings));
+    Store store(root);
+    Obj entry{{"name","QA entry"},{"links",Arr{Obj{{"title","test"},{"url","https://links.invalid/page"}}}},{"legacyId","0046"},{"note","private-canary"},{"summary","first\n\nsecond"},
+        {"publicReview","public review"},{"recommended",true},{"platform","both"},
+        {"remoteCover","https://example.org/a.jpg"},{"previewUrls",Arr{"https://example.org/b.jpg"}}};
+    auto added=store.perform("games/add",{{"entries",Arr{entry,entry}}});
+    require(added["added"].toArray().size()==1&&added["skipped"].toArray().size()==1,"deduplication");
+    auto viewPath=root+"/site/data/games.js";
+    auto view=read(viewPath);
+    require(view.contains("links.invalid")&&!view.contains("canary")&&!view.contains("example.org")&&view.contains("public review")&&view.contains("first\\n\\nsecond"),"public fields");
+    require(!compact(store.perform("games",{})).contains("secret-canary"),"settings");
+    store.perform("games/G0001",{{"summaryZh","第一段\n\n第二段"},{"useTranslated",true}});
+    auto translated=read(viewPath);
+    require(translated.contains("第一段\\n\\n第二段")&&!translated.contains("first")&&!translated.contains("summaryZh")&&!translated.contains("useTranslated"),"translation publish");
+    auto saved=json(path).object()["games"].toArray().first().toObject();
+    require(saved["summary"]=="first\n\nsecond"&&saved["summaryZh"]=="第一段\n\n第二段","original preserved");
+    store.perform("games/G0001",{{"summaryZh",saved["summaryZh"]},{"useTranslated",false}});
+    require(read(viewPath).contains("first\\n\\nsecond"),"original publish");
+    store.perform("settings",{{"viewer",Obj{{"pack","mini"},{"onlineCovers",true}}}});
+    require(read(viewPath).contains("example.org/b.jpg"),"gallery");
+    store.perform("games/G0001",{{"publicReview","gift code: test"}});
+    require(!read(viewPath).contains("gift code"),"private codes");
+    auto backup=read(path);
+    try{store.perform("games/G0001",{{"rating",22}});throw 1;}catch(const QString&){}
+    require(backup==read(path),"invalid rating");
+    store.perform("games/bulk",{{"ids",Arr{"G0001"}},{"action","delete"}});
+    Store reopened(root);
+    auto result=reopened.perform("games/add",{{"entries",Arr{entry}}});
+    require(result["added"].toArray().at(0)=="G0002","ID collision");
+    reopened.perform("restore",{});
+    require(reopened.perform("games",{})["games"].toArray().size()==2,"restore");
+    auto originalRows=QJsonDocument::fromJson(read(path)).object();
+    auto items=originalRows["games"].toArray();auto target=items.at(0).toObject();
+    target["aiPending"]=Obj{{"data",Obj{{"genres",Arr{"QA tag"}},{"summary","shortened"}}}};
+    items.replace(0,target);originalRows["games"]=items;write(path,compact(originalRows));
+    Store bulk(root);
+    auto changed=bulk.perform("games/bulk",{{"ids",Arr{"G0001","G0002"}},{"action","accept"}});
+    auto after=bulk.perform("games",{})["games"].toArray().at(0).toObject();
+    require(changed["changed"].toInt()==1&&after["summary"]=="first\n\nsecond"&&after["genres"].toArray().contains("QA tag"),"batch accept");
+    auto modified=read(path)+"\n";write(path,modified);
+    try{bulk.perform("games/G0002",{{"name","stale"}});throw 2;}catch(const QString&){}
+    require(read(path)==modified,"stale write");
+    require(platforms(Obj{{"name","test"}})==Arr{"pc"}&&platforms(Obj{{"features",Arr{"双端"}}})==Arr{"pc","android"}&&
+        platforms(Obj{{"name","仅安卓"}})==Arr{"android"},"platforms");
+    Obj article{{"title","Game"},{"text","Game\n原文\n\n第二段"},{"covers",Arr{"https://example.org/a.jpg"}}};
+    auto page=assistant("ai/website",{{"rendered",article},{"number","46"}},library,{});
+    require(page["fields"].toObject()["summary"]=="原文\n\n第二段","verified page");
+}
+int main(int argc,char**argv){
+    QGuiApplication app(argc,argv);
+    try{runChecks();QTextStream(stdout)<<"PASS store, translation mock, partial rejection, original and translated publish, privacy, cover policy, deduplication, restore, concurrent writes, platform, verified page"<<Qt::endl;return 0;}
+    catch(const QString &s){QTextStream(stderr)<<s<<Qt::endl;return 1;}
+    catch(...){return 2;}
+}
