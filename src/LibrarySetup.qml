@@ -18,7 +18,8 @@ Window {
     readonly property color hover:"#e3e6df"
     readonly property color dim:"#57635b"
     readonly property color yellow:"#ffed00"
-    readonly property bool lite:true
+    readonly property bool lite:setup.lite
+    readonly property int motionMode:setup.motion
     property bool busy:false
     property string issue:""
     property int mode:setup.recent?1:0
@@ -63,6 +64,8 @@ Window {
     }
     Rectangle {
         visible:root.managing
+        transform:Arrival {id:setupIn;shown:root.managing;pageEntry:true}
+        opacity:setupIn.progress
         anchors.fill:parent;anchors.margins:28;anchors.topMargin:70
         color:root.sheet;border.color:root.line
         Column {
@@ -105,6 +108,8 @@ Window {
         onManage:root.openManager()
     }
     Rectangle {
+        transform:Arrival {id:matchesIn;shown:root.matches.length>0;dialog:true}
+        opacity:matchesIn.progress
         visible:root.matches.length>0;anchors.fill:parent;anchors.topMargin:66;color:root.sheet
         MouseArea {anchors.fill:parent}
         Label {x:26;y:14;font.bold:true;font.pixelSize:19;text:root.managing?"选择要编辑的源库":"选择要浏览的卡片包或游戏库"}

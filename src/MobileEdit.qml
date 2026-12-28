@@ -32,14 +32,14 @@ Rectangle {
         return data
     }
     function leave(){
-        if(reader.busy)return
-        if(confirmMode){confirmMode=0;return}
+        if(reader.busy||!enabled||confirmIn.leaving)return
+        if(confirmMode){confirmIn.leave();return}
         Qt.inputMethod.hide()
         if(!exporting&&(imageUri||snapshot!==JSON.stringify(values())))confirmMode=1
         else root.endEditor("")
     }
     function submit(){
-        if(reader.busy)return
+        if(reader.busy||!enabled||confirmMode)return
         saving=true
         Qt.inputMethod.hide()
         error=""
@@ -56,6 +56,7 @@ Rectangle {
             else if(result!=="cancel"){form.imageUri=result;form.error=""}
         }
         function onEditFinished(why){
+            if(!form.enabled)return
             form.saving=false
             if(why){form.error=why;form.confirmMode=0;return}
             root.endEditor(form.exporting?"卡片包已导出":form.confirmMode===2?"已从本地库删除":"已保存到本地库")
@@ -184,7 +185,9 @@ Rectangle {
                         Action {alignLeft:true;width:parent.width;height:46;selected:form.expanded===group.modelData
                             text:(selected?"−  ":"+  ")+["玩法","画面","特性","题材"][group.index]+"    "+(group.chosen.join("、")||"选择标签")
                             onClicked:form.expanded=selected?"":group.modelData}
-                        Flow {width:parent.width;spacing:6;visible:form.expanded===group.modelData
+                        Flow {id:choices;width:parent.width;spacing:6;visible:form.expanded===group.modelData
+                            opacity:reveal.opacity
+                            transform:Arrival {id:reveal;shown:choices.visible;distance:-6;durationMs:150}
                             Repeater {model:parent.visible?[...new Set([...(form.taxonomy[group.modelData]||[]),...group.chosen])]:[]
                                 Action {required property string modelData;height:42;width:Math.min(implicitWidth,body.width);text:modelData;selected:group.chosen.includes(modelData)
                                     onClicked:{
@@ -214,13 +217,17 @@ Rectangle {
             text:reader.busy?(form.exporting?"正在准备加密卡片包…":form.saving||form.confirmMode?"正在保存到本机…":"正在读取图片…"):form.error}
     }
     Rectangle {
-        anchors.fill:parent;visible:form.confirmMode!==0;color:"#88000000"
-        MouseArea {anchors.fill:parent}
-        Column {anchors.centerIn:parent;width:Math.min(parent.width-28,380);spacing:8
+        id:confirmMask;anchors.fill:parent;visible:form.confirmMode!==0
+        color:Qt.rgba(0,0,0,.53*confirmIn.opacity)
+        MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons;onWheel:w=>w.accepted=true}
+        Column {
+            anchors.centerIn:parent;width:Math.min(parent.width-28,380);spacing:8
+            enabled:!confirmIn.leaving;opacity:confirmIn.opacity
+            transform:Arrival {id:confirmIn;shown:confirmMask.visible;dialog:true;onDeparted:form.confirmMode=0}
             Rectangle {width:parent.width;height:76;color:root.sheet
                 Label {anchors.centerIn:parent;font.bold:true;text:form.confirmMode===2?"确定从本地库删除这部游戏？":"放弃未保存的修改？"}}
             Row {width:parent.width;spacing:8;enabled:!reader.busy
-                Action {text:"取消";width:(parent.width-8)/2;height:48;onClicked:form.confirmMode=0}
+                Action {text:"取消";width:(parent.width-8)/2;height:48;onClicked:form.leave()}
                 Action {text:form.confirmMode===2?"确认删除":"放弃修改";width:(parent.width-8)/2;height:48;selected:true
                     onClicked:if(form.confirmMode===2)reader.saveGame(form.key,{},true,"");else root.endEditor("")}
             }

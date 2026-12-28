@@ -18,7 +18,12 @@ Rectangle {
     border.width: selected && !pill ? 1 : flat || selected ? 0 : 1
     border.color: selected && !pill ? "#191b19" : root.line
     opacity: enabled?1:0.45
-    Behavior on color {ColorAnimation {duration: root.lite?0:typeof root.motionMode!=="undefined"?[90,50,0][root.motionMode]:catalog.motion===2?0:catalog.simple?50:90}}
+    readonly property bool over:mouse.containsMouse||activeFocus
+    readonly property bool pushed:mouse.pressed
+    readonly property int motion:typeof root.motionMode==="number"?root.motionMode:0
+    readonly property int response:root.lite||motion===2?0:motion===1?75:pushed?70:over?120:160
+    readonly property real iconScale:!response?1:pushed?.86:over?1.08:1
+    Behavior on color {ColorAnimation {duration:btn.response;easing.type:Easing.OutQuad}}
     Label {
         id: caption
         anchors.fill: parent

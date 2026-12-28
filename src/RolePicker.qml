@@ -27,10 +27,12 @@ FocusScope {
             border.width:side.lit?2:1
             Rectangle {anchors.top:parent.top;anchors.horizontalCenter:parent.horizontalCenter
                 height:5;color:root.yellow;width:side.lit?parent.width-4:0
-                Behavior on width {NumberAnimation {duration:145;easing.type:Easing.OutCubic}}
+                Behavior on width {ControlEase {over:side.lit;down:side.down}}
             }
         }
         contentItem:Item {
+            transform:Arrival {id:roleIn;shown:pick.visible;pageEntry:true;sequence:side.viewer?0:2}
+            opacity:roleIn.progress
             Label {x:22;y:21;color:side.subtle;text:side.viewer?"01   /   VIEWER":"02   /   MANAGER";font.pixelSize:12;font.bold:true;font.letterSpacing:1}
             Glyph {anchors.right:parent.right;anchors.rightMargin:22;y:18;symbol:side.viewer?"preview":"library";ink:side.subtle;width:19}
             Image {
@@ -40,7 +42,9 @@ FocusScope {
                 source:side.viewer?"qrc:/browse.svg":"qrc:/compose.svg"
                 anchors.horizontalCenter:parent.horizontalCenter
                 y:Math.round(parent.height*.325-height/2)+(side.down?3:side.lit?-4:0)
-                Behavior on y {NumberAnimation {duration:130;easing.type:Easing.OutCubic}}
+                Behavior on y {ControlEase {over:side.lit;down:side.down}}
+                scale:root.lite||root.motionMode!==0?1:side.down?.97:side.lit?1.035:1
+                Behavior on scale {ControlEase {over:side.lit;down:side.down}}
             }
             Column {
                 anchors.horizontalCenter:parent.horizontalCenter

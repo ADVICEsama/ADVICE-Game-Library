@@ -29,6 +29,10 @@ if(!$pack -or @(Get-ChildItem "$workspace/out" -File).Count -ne 1){throw 'Expect
 foreach($obsolete in 'tools/rcc.exe','ViewerShell.apk','Viewer.runtime','Viewer.exe'){
     if(Test-Path "$homeDir/$obsolete"){throw "Unexpected viewer component $obsolete"}
 }
+Invoke-ViewerTest $manager @('--qa','--design','--return-tour','--library',"$workspace/libs/Demo")
+Invoke-ViewerTest $viewer @('--bench','--design','--return-tour','--site',"$workspace/libs/Demo/site")
+Invoke-ViewerTest $manager @('--qa','--design','--sidebar-tour','--library',"$workspace/libs/Demo")
+Invoke-ViewerTest $manager @('--qa','--design','--settings-tour','--library',"$workspace/libs/Demo")
 Invoke-ViewerTest $manager @('--qa','--design','--export-ui','--export-layout','--library',"$workspace/libs/Demo")
 Invoke-ViewerTest $manager @('--qa','--design','--export-ui','--library',"$workspace/libs/Demo")
 Invoke-ViewerTest $viewer @('--bench','--qa-home-viewer','--qa-consent',$pack,'--qa-drop')
@@ -42,6 +46,11 @@ Invoke-ViewerTest $viewer @('--bench','--site',"$workspace/libs/Demo/site",'--qa
 Invoke-ViewerTest $viewer @('--bench','--qa-consent',$pack,'--qa-drop')
 Invoke-ViewerTest $viewer @('--bench','--qa-local',$pack)
 Invoke-ViewerTest $viewer @('--bench','--mobile','--qa-edit',$pack)
+foreach($tour in '--menu-tour','--motion-tour','--profile-tour','--reverse-tour'){
+    $options=@('--bench',$tour,'--design','--site',"$workspace/libs/Demo/site")
+    if($tour -in '--menu-tour','--motion-tour'){Invoke-ViewerTest $viewer $options}
+    if($tour -ne '--menu-tour'){Invoke-ViewerTest $viewer ($options + '--mobile')}
+}
 Invoke-ViewerTest $viewer @('--bench','--qa-notice')
 Invoke-ViewerTest $viewer @('--bench','--qa-notice','--mobile')
 if($Artifacts){

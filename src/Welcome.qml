@@ -25,6 +25,8 @@ Rectangle {
         anchors.fill:parent;anchors.topMargin:gate.desktop?52:0;clip:true
         contentHeight:Math.max(height,card.y+card.height+18);boundsBehavior:Flickable.StopAtBounds
         Rectangle {
+            opacity:cardIn.opacity
+            transform:Arrival {id:cardIn;dialog:true;epoch:reader.accepted?1:2}
             id:card;width:Math.min(478,parent.width-28);height:form.height+48
             anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(16,(gate.height-height)*.5-(gate.desktop?52:0))
             color:root.sheet;border.color:root.line
@@ -49,6 +51,8 @@ Rectangle {
                     }
                     Column {
                         visible:gate.online;width:parent.width;spacing:10
+                        opacity:serverIn.opacity
+                        transform:Arrival {id:serverIn;shown:gate.online;distance:-5;durationMs:150}
                         ServerField {id:host;objectName:"serverAddress";text:reader.serverAddress;maximumLength:1024
                             placeholderText:"服务器地址，如 library.example.org:8443";inputMethodHints:Qt.ImhUrlCharactersOnly}
                         ServerField {id:login;objectName:"serverPassword";maximumLength:128;echoMode:TextInput.Password;placeholderText:"服务器访问密码"}
@@ -59,6 +63,8 @@ Rectangle {
                             text:"仅连接可信服务器。访问密码会发送给该服务器，默认也用来解密卡片。本机记住地址，不保存密码。更新会替换本地库，请先导出要保留的修改。"}
                     }
                     Column {visible:!gate.online;width:parent.width;spacing:12
+                        opacity:localIn.opacity
+                        transform:Arrival {id:localIn;shown:!gate.online;distance:-5;durationMs:150}
                     Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?"请输入分享者提供的口令。导入成功后，新的加密包将替换本机保存的上一份包。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
                     Command {
                         visible:gate.desktop;width:parent.width;height:84;stacked:true;extent:24;symbol:"source"

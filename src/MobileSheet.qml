@@ -1,23 +1,44 @@
 import QtQuick
 import QtQuick.Controls.Basic as Basic
 Rectangle {
-    id:mask;color:"#99111618"
+    id:mask;color:Qt.rgba(.067,.086,.094,.6*enter.opacity)
+    readonly property alias favoriteButton:sheetStar
+    readonly property alias navigation:phoneTabs
     readonly property alias lastPage:lastButton
     readonly property alias shareButton:directShare
     readonly property alias previewButton:previewShare
+    readonly property bool swiping:touch.tracking||handoff.running
+    readonly property bool settling:recover.running||rebound.running
+    function dismiss(){
+        handoff.stop()
+        recover.stop()
+        rebound.stop()
+        enter.leave()
+    }
+    function present(direction){
+        if(enter.leaving){
+            enter.play()
+            rebound.restart()
+            recover.restart()
+        }
+        turn.run(direction)
+    }
     function goTo(page){
         if(page<0||page>=root.pageCount)return
         Qt.inputMethod.hide();root.go(page);root.back()
     }
     function sortItem(i){return sorts.itemAt(i)}
     function centered(){return Math.abs(box.x*2+box.width-mask.width)<=1&&Math.abs(box.y*2+box.height-mask.height)<=1}
-    MouseArea {anchors.fill:parent;onClicked:root.back()}
+    MouseArea {anchors.fill:parent;onClicked:mask.dismiss()}
     Rectangle {
         id:box
-        transform:[Arrival {id:enter;lightweight:true;epoch:root.panel;distance:7;durationMs:240},Translate {id:shift}]
+        transform:[Arrival {id:enter;lightweight:true;epoch:root.panel;dialog:true;onDeparted:root.back()},Translate {id:shift}]
         NumberAnimation {id:rebound;target:shift;property:"x";to:0;duration:root.motionMode===2?0:root.lite?145:205;easing.type:Easing.OutCubic}
         property int direction:0
         property real fade:1
+        // Only the outgoing cover owns the gesture. A reverse drag may take over
+        // as soon as the next game is installed, before the fade-in has finished.
+        NumberAnimation {id:recover;target:box;property:"fade";to:1;duration:110;easing.type:Easing.OutQuad}
         SequentialAnimation {
             id:handoff
             ParallelAnimation {
@@ -25,23 +46,28 @@ Rectangle {
                 NumberAnimation {target:box;property:"fade";to:0;duration:76;easing.type:Easing.InQuad}
             }
             ScriptAction {script:{
-                root.show(root.opened+box.direction)
+                root.switchGame(root.opened+box.direction,true)
                 shift.x=box.direction*box.width*.15
                 rebound.restart()
+                recover.restart()
             }}
-            NumberAnimation {target:box;property:"fade";to:1;duration:110;easing.type:Easing.OutQuad}
         }
         function finishSwipe(dx,dy){
             const dir=dx<0?1:-1
             if(Math.abs(dx)>=Math.min(76,width*.17)&&Math.abs(dx)>Math.abs(dy)*1.5&&(dir>0?root.canNext:root.canPrevious)){
-                if(root.motionMode===2){root.show(root.opened+dir);shift.x=0;return}
+                if(root.motionMode===2||root.lite){
+                    root.switchGame(root.opened+dir,true)
+                    shift.x=0;fade=1;return
+                }
+                recover.stop()
                 direction=dir
                 handoff.restart()
             }else rebound.restart()
         }
         Item {z:20;anchors.fill:parent
         PointHandler {
-            target:null;enabled:root.panel===4&&!root.zoom&&!handoff.running
+            id:touch
+            target:null;enabled:root.panel===4&&!root.zoom&&!handoff.running&&!enter.leaving
             property int axis:0
             property real startX:0
             property real dx:0
@@ -65,9 +91,12 @@ Rectangle {
             }
         }
         }
-        opacity:(.72+.28*enter.progress)*fade
+        enabled:!enter.leaving
+        // During handoff the old controls must not act on the incoming record.
+        MouseArea {anchors.fill:parent;z:21;visible:handoff.running;acceptedButtons:Qt.AllButtons}
+        opacity:enter.opacity*fade
         width:Math.min(parent.width-20,root.panel===4?640:470)
-        height:Math.min(parent.height-28,body.implicitHeight+68);anchors.centerIn:parent;color:root.sheet
+        height:Math.min(parent.height-28,root.panel===1?625:body.implicitHeight+68);anchors.centerIn:parent;color:root.sheet
         MouseArea {anchors.fill:parent}
         Row {width:parent.width;height:3
             Rectangle {width:parent.width*.5;height:3;color:root.yellow}
@@ -76,9 +105,14 @@ Rectangle {
         }
         Rectangle {x:12;y:18;width:4;height:18;rotation:10;color:root.yellow}
         Label {x:25;y:8;height:38;font.bold:true;font.pixelSize:17;text:["","浏览设置",root.resourceTitle,"排列方式","游戏详情","跳转页码"][root.panel]}
-        Command {symbol:"close";hint:"关闭";width:44;height:44;anchors.right:parent.right;anchors.rightMargin:5;y:5;onClicked:root.back()}
+        Command {symbol:"close";hint:"关闭";width:44;height:44;anchors.right:parent.right;anchors.rightMargin:5;y:5;onClicked:mask.dismiss()}
+        SettingsNav {
+            id:phoneTabs;compact:true;visible:root.panel===1;x:10;y:54;width:parent.width-20
+            sections:[["外观","theme",""],["浏览","library",""],["记录","clock",""]]
+            onPicked:n=>{root.confirm=-1;scroller.cancelFlick();scroller.contentY=0}
+        }
         Flickable {
-            id:scroller;x:10;y:54;width:parent.width-20;height:parent.height-y-9;clip:true
+            id:scroller;x:10;y:phoneTabs.visible?phoneTabs.y+phoneTabs.height+4:54;width:parent.width-20;height:parent.height-y-9;clip:true
             contentHeight:body.implicitHeight+4;boundsBehavior:Flickable.StopAtBounds
             flickableDirection:Flickable.VerticalFlick;pixelAligned:false
             maximumFlickVelocity:root.glideLimit;flickDeceleration:root.coast
@@ -86,27 +120,26 @@ Rectangle {
             readonly property string shownId:root.game.id||"";onShownIdChanged:{cancelFlick();contentY=0}
             Column {
                 id:body;width:scroller.width;spacing:8
-                component Options:Column {
-                    id:opt;property string title;property var choices;property int selectedIndex;signal pick(int n)
-                    width:body.width;spacing:4
-                    Label {text:opt.title;height:24;font.bold:true}
-                    Row {spacing:4
-                        Repeater {model:opt.choices
-                            Action {required property int index;required property string modelData;text:modelData;selected:opt.selectedIndex===index;size:13;width:(body.width+4)/opt.choices.length-4;onClicked:opt.pick(index)}
-                        }
-                    }
+                transform:ContentTurn {id:turn}
+                opacity:turn.alpha
+                component Options:SettingRow {
+                    id:opt;property var choices;property int selectedIndex;signal pick(int n)
+                    SettingsSwitch {choices:opt.choices;current:opt.selectedIndex;onPicked:i=>opt.pick(i)}
                 }
-                Column {visible:root.panel===1;width:parent.width;spacing:10
-                    Options {title:"搜索栏";choices:["置顶","随页面收起"];selectedIndex:root.pinned?0:1;onPick:n=>root.pinSearch(n===0)}
-                    Options {title:"刷新率";choices:["跟随系统","优先高刷"];selectedIndex:reader.high?1:0;onPick:n=>reader.refresh(n===1)}
-                    Options {title:"主题";choices:["浅色","深色","跟随系统"];selectedIndex:catalog.automaticTheme?2:catalog.dark?1:0;onPick:n=>catalog.chooseTheme(n)}
-                    Options {title:"运行模式";choices:["标准","低配"];selectedIndex:root.lite?1:0;onPick:n=>{root.lite=!!n;catalog.remember("lite",n)}}
-                    Label {text:root.lite?"低配模式保留标题动效，减少图片解码开销。":"标准模式显示更清晰的缩略图。";width:parent.width;wrapMode:Text.Wrap;color:root.dim;font.pixelSize:12}
-                    Options {title:"卡片大小";choices:["小号","标准","大号"];selectedIndex:root.scaleIndex;onPick:n=>root.setSize(n)}
-                    Options {title:"浏览方式";choices:["连续滚动","每页 24 部"];selectedIndex:root.paged?1:0;onPick:n=>{root.paged=!!n;catalog.remember("paged",n);root.apply()}}
-                    Options {title:"动画";choices:["完整","简洁","关闭"];selectedIndex:catalog.motion;onPick:n=>catalog.motion=n}
-                    Options {title:"作品搜索";choices:["Google","Bing","百度"];selectedIndex:root.engine;onPick:n=>{root.engine=n;catalog.remember("engine",n)}}
-                    Options {visible:catalog.canOnline;title:"在线图片";choices:["仅本地","允许在线"];selectedIndex:root.online?1:0;onPick:n=>{root.online=!!n;catalog.remember("online",n);root.apply()}}
+                SettingsGroup {visible:root.panel===1&&phoneTabs.current===0;heading:"界面外观"
+                    Options {order:1;title:"主题";choices:["浅色","深色","跟随系统"];selectedIndex:catalog.automaticTheme?2:catalog.dark?1:0;onPick:n=>catalog.chooseTheme(n)}
+                    Options {order:2;title:"运行模式";detail:root.lite?"低配模式保留标题动效，减少图片解码开销。":"标准模式显示更清晰的缩略图。";choices:["标准","低配"];selectedIndex:root.lite?1:0;onPick:n=>{root.lite=!!n;catalog.remember("lite",n)}}
+                    Options {order:3;title:"动画";choices:["完整","简洁","关闭"];selectedIndex:catalog.motion;onPick:n=>catalog.motion=n}
+                    Options {order:4;title:"刷新率";choices:["跟随系统","优先高刷"];selectedIndex:reader.high?1:0;onPick:n=>reader.refresh(n===1)}
+                }
+                SettingsGroup {visible:root.panel===1&&phoneTabs.current===1;heading:"目录浏览"
+                    Options {order:1;title:"搜索栏";choices:["置顶","随页面收起"];selectedIndex:root.pinned?0:1;onPick:n=>root.pinSearch(n===0)}
+                    Options {order:2;title:"卡片大小";choices:["小号","标准","大号"];selectedIndex:root.scaleIndex;onPick:n=>root.setSize(n)}
+                    Options {order:3;title:"浏览方式";choices:["连续滚动","每页 24 部"];selectedIndex:root.paged?1:0;onPick:n=>{root.paged=!!n;catalog.remember("paged",n);root.apply()}}
+                    Options {order:4;title:"作品搜索";choices:["Google","Bing","百度"];selectedIndex:root.engine;onPick:n=>{root.engine=n;catalog.remember("engine",n)}}
+                    Options {order:5;visible:catalog.canOnline;title:"在线图片";choices:["仅本地","允许在线"];selectedIndex:root.online?1:0;onPick:n=>{root.online=!!n;catalog.remember("online",n);root.apply()}}
+                }
+                SettingsGroup {visible:root.panel===1&&phoneTabs.current===2;heading:"本地记录"
                     Label {text:catalog.stats;height:28;color:root.dim}
                     Action {visible:Qt.platform.os==="android";text:"合并旧版收藏、最近浏览与搜索记录";width:body.width;size:13;enabled:catalog.migration!=="正在读取…";onClicked:catalog.importLegacy()}
                     Label {visible:!!text;text:catalog.migration;width:body.width;wrapMode:Text.Wrap;color:root.dim}
@@ -170,7 +203,16 @@ Rectangle {
                     Row {spacing:4
                         Command {symbol:"copy";title:"复制文字";extent:14;gap:4;size:12;pill:true;width:body.width*.35;onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
                         Command {symbol:"search";title:"搜索作品";pill:true;extent:14;gap:4;size:12;width:body.width*.35;onClicked:catalog.search(root.game.name,root.engine)}
-                        Action {pill:true;text:root.game.favorite?"已收藏":"收藏";selected:!!root.game.favorite;size:12;width:body.width*.30-8;onClicked:root.favorite(root.opened)}
+                        Action {
+                            id:sheetStar;pill:true;selected:!!root.game.favorite;width:body.width*.30-8
+                            Accessible.name:selected?"取消收藏":"收藏"
+                            onClicked:root.favorite(root.opened,phoneStar)
+                            Row {
+                                anchors.centerIn:parent;spacing:4
+                                FavoriteStar {id:phoneStar;gameKey:root.game.id||"";solid:sheetStar.selected;ink:starCaption.color;width:16;anchors.verticalCenter:parent.verticalCenter}
+                                Label {id:starCaption;visible:sheetStar.width>=63;text:sheetStar.selected?"已收藏":"收藏";height:24;font.bold:true;font.pixelSize:12;color:sheetStar.selected?"#202622":root.ink}
+                            }
+                        }
                     }
                     Rectangle {
                         visible:!!(root.game.aliases||root.game.note||root.game.summary)
@@ -206,6 +248,8 @@ Rectangle {
         }
     }
     Rectangle {visible:root.zoom;anchors.fill:parent;color:"#f0101214"
+        opacity:largeIn.opacity
+        transform:Arrival {id:largeIn;shown:root.zoom;distance:5;durationMs:150}
         Image {anchors.fill:parent;source:root.zoom&&large.status!==Image.Ready&&root.slide===0&&root.game.backup!==root.game.full?(root.game.backup||""):"";id:zoomFallback;sourceSize.width:720;asynchronous:true;fillMode:Image.PreserveAspectFit}
         Label {anchors.centerIn:parent;color:"white";visible:root.zoom&&(!root.game.full||(large.status===Image.Error&&zoomFallback.status!==Image.Ready));text:root.game.full?"预览图无法加载":"暂无封面"}
         Image {id:large;anchors.fill:parent;source:root.zoom&&root.game.images?(root.game.images[root.slide]||""):"";sourceSize.width:root.lite?1280:2048;asynchronous:true;fillMode:Image.PreserveAspectFit}

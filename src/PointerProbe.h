@@ -34,6 +34,13 @@ public:
             }
         }
     }
+    Q_INVOKABLE void hover(QQuickItem *item,int x,int y){
+        if(!item||!item->window()){QCoreApplication::exit(74);return;}
+        auto *w=item->window();
+        auto p=item->mapToScene(QPointF(x,y));
+        QMouseEvent move(QEvent::MouseMove,p,w->mapToGlobal(p.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(w,&move);
+    }
     Q_INVOKABLE void rightClick(QQuickItem *item){
         if(!item||!item->window()){QCoreApplication::exit(74);return;}
         auto w=item->window();

@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 Rectangle {
     id:mask
-    color:"#a4101615";focus:true
+    color:Qt.rgba(.063,.086,.082,.643*shareIn.opacity);focus:true
+    function dismiss(){if(!poster.exporting)shareIn.leave()}
     Timer {
         running:Qt.application.arguments.includes("--test-batch")&&Qt.application.arguments.includes("--test-share")&&(typeof qaMode!=="undefined"?qaMode:benchMode)
         repeat:true;interval:140;property int step:0
@@ -24,9 +25,12 @@ Rectangle {
     property bool options:true
     readonly property bool slim:width<790
     function update(){poster.configure([1,2,4,6][format],order,intro,qr,code)}
-    MouseArea {anchors.fill:parent;onClicked:if(!poster.exporting)poster.close();onWheel:function(w){w.accepted=true}}
+    MouseArea {anchors.fill:parent;onClicked:dismiss();onWheel:function(w){w.accepted=true}}
     Rectangle {
         id:box;anchors.centerIn:parent;color:root.sheet
+        transform:Arrival {id:shareIn;shown:box.visible;dialog:true;onDeparted:poster.close()}
+        opacity:shareIn.opacity
+        enabled:!shareIn.leaving
         width:Math.min(1180,mask.width-(mask.slim?14:72))
         height:Math.min(950,mask.height-(mask.height<530?10:36))
         MouseArea {anchors.fill:parent}
@@ -37,7 +41,7 @@ Rectangle {
         }
         Label {x:14;y:4;height:48;text:"批量分享  ·  "+poster.total+" 部";font.bold:true;font.pixelSize:mask.slim?16:20}
         Action {anchors.right:closeButton.left;anchors.rightMargin:5;y:10;height:35;visible:mask.slim;text:mask.options?"收起设置":"分享设置";size:12;onClicked:mask.options=!mask.options}
-        Action {id:closeButton;anchors.right:parent.right;anchors.rightMargin:9;y:10;width:36;height:35;text:"×";size:21;enabled:!poster.exporting;onClicked:poster.close()}
+        Action {id:closeButton;anchors.right:parent.right;anchors.rightMargin:9;y:10;width:36;height:35;text:"×";size:21;enabled:!poster.exporting;onClicked:dismiss()}
         Rectangle {
             id:settings;visible:!mask.slim||mask.options
             x:12;y:52;width:mask.slim?box.width-24:302

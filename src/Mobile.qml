@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic as Basic
 import QtQuick.Window
 Window {
     id:root
-    Loader {active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
+    FavoriteBurst {id:burst}
+    Loader {id:shareWindow;active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
     Timer {
         running:benchMode&&Qt.application.arguments.includes("--test-share")
         interval:200;repeat:true;property int ticks:0
@@ -32,7 +33,7 @@ Window {
     readonly property color hover:catalog.dark?"#34393c":"#d6dbd3"
     readonly property color line:catalog.dark?"#454b4d":"#c6cbc3"
     readonly property bool wide:width>=700||width>=510&&width/height>=.78&&height>=480
-    property bool lite:!!catalog.option("lite",1)
+    property bool lite:!!catalog.option("lite",0)
     property bool online:!!catalog.option("online",1)
     property bool paged:!!catalog.option("paged",1)
     property int mode:catalog.option("mode",0)
@@ -75,6 +76,7 @@ Window {
     property bool collapsed:!!catalog.option("folded",0)
     property real topOffset:0
     readonly property bool isGliding:list.moving||flow.moving
+    onIsGlidingChanged:if(isGliding)burst.active=false
     property real lastScroll:0
     property bool changingViewport:false
     readonly property real cardTravel:Math.max(0,lastScroll-topOffset)
@@ -143,30 +145,59 @@ Window {
             pageEase.start()
         }
     }
-    function show(r){
+    // Keep the one-argument slot used by the native edit and import flows.
+    function show(r){switchGame(r,false)}
+    function switchGame(r,swiped){
+        const direction=panel===4&&!swiped?Math.sign(r-opened):0
         if(paged&&r<0&&catalog.page>0){go(catalog.page-1);r=catalog.count-1}
         if(paged&&r>=catalog.count&&(catalog.page+1)*catalog.pageSize<catalog.total){go(catalog.page+1);r=0}
         if(r<0||r>=catalog.count)return
-        game=catalog.get(r);opened=r;slide=0;catalog.visit(r);if(query.text)catalog.rememberSearch(query.text)
+        burst.active=false;game=catalog.get(r);opened=r;slide=0;catalog.visit(r);if(query.text)catalog.rememberSearch(query.text)
         panel=4;query.focus=false;Qt.inputMethod.hide()
+        if(sheetLoader.item)sheetLoader.item.present(direction)
     }
-    function favorite(r){catalog.favorite(r);if(tab===1){panel=0;opened=-1}else if(opened===r)game=catalog.get(r)}
+    function favorite(r,anchor){
+        if(anchor)burst.play(anchor,!catalog.tile(r).favorite)
+        catalog.favorite(r);if(tab===1){panel=0;opened=-1}else if(opened===r)game=catalog.get(r)}
     function picture(d){if(game.images.length>1)slide=(slide+d+game.images.length)%game.images.length;else show(opened+d)}
     function startEdit(id,exporting){
+        if(editor.item)return
         const data=reader.draft(id)
         if(!data.item)return
         editor.setSource("MobileEdit.qml",{record:data.item,labels:data.sources,taxonomy:data.tags,exporting:exporting})
     }
     function endEditor(message){
+        if(!editor.item||editor.closing)return
         Qt.inputMethod.hide()
+        editor.result=message
+        editor.closing=true
         reader.endEdit()
-        editor.source=""
-        if(message){toastLabel.text=message;toast.visible=true;hideToast.restart()}
+        editorIn.leave()
     }
-    Loader {id:editor;anchors.fill:parent;z:11000;focus:!!item}
+    // Keep a stationary shield during the slide so the underlying sheet cannot be tapped.
+    MouseArea {
+        anchors.fill:parent;z:10999;visible:!!editor.item;acceptedButtons:Qt.AllButtons
+        onWheel:w=>w.accepted=true
+    }
+    Loader {
+        id:editor;anchors.fill:parent;z:11000;focus:!!item
+        property string result:""
+        property bool closing:false
+        enabled:!closing;opacity:editorIn.opacity
+        transform:Arrival {
+            id:editorIn;dialog:true;shown:!!editor.item
+            onDeparted:{
+                editor.source=""
+                editor.closing=false
+                if(editor.result)toast.show(editor.result)
+                editor.result=""
+            }
+        }
+    }
     function back(){
-        if(editor.item){editor.item.leave();return true}
-        if((!!poster && poster.opened)){poster.close();return true}
+        burst.active=false
+        if(editor.item){if(!editor.closing)editor.item.leave();return true}
+        if((!!poster && poster.opened)){shareWindow.item?.dismiss();return true}
         if(reader.visible){reader.cancel();return true}
         if(zoom)zoom=false
         else if(panel){panel=0;opened=-1;game={};confirm=-1}
@@ -176,19 +207,32 @@ Window {
         else return false
         return true
     }
+    function requestBack(){
+        if(sheetLoader.item&&!zoom&&!editor.item&&!reader.visible&&!(poster&&poster.opened)){
+            sheetLoader.item.dismiss()
+            return true
+        }
+        return back()
+    }
     onClosing:function(e){
         if(!editor.item&&reader.visible&&(!reader.accepted||reader.requiredPack))return
-        if(!demoMode&&back())e.accepted=false
+        if(!demoMode&&requestBack())e.accepted=false
     }
-    Shortcut {sequence:"Back";enabled:!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.back()}
-    Shortcut {sequence:"Escape";onActivated:root.back()}
-    function copy(s){if(s){catalog.copy(s);toastLabel.text="已复制到剪贴板";toast.visible=true;hideToast.restart()}}
+    Shortcut {sequence:"Back";enabled:!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.requestBack()}
+    Shortcut {sequence:"Escape";onActivated:root.requestBack()}
+    function copy(s){if(s){catalog.copy(s);toast.show("已复制到剪贴板")}}
     function setSize(i){scaleIndex=i;catalog.remember("scale",i);top();flow.reflow()}
     function choose(i){mode=i;catalog.remember("mode",i);top();flow.reflow()}
     Timer {id:delay;interval:150;onTriggered:{if(root.opened>=0)root.pendingSearch=true;else root.apply()}}
     Connections {target:catalog
         function onDataChanged(){root.revision++}
-        function onResultsChanged(){root.revision++;flow.reflow()}
+        function onModelAboutToBeReset(){list.deferCache=true}
+        function onResultsChanged(){
+            root.revision++;flow.reflow()
+            // Rapid filters can replace a result set twice in the same event.
+            // Prefetch offscreen delegates only after the last reset settles.
+            if(list.deferCache)Qt.callLater(list.resumeCache)
+        }
     }
     Image {anchors.fill:parent;source:root.lite?"qrc:/map.svg":"qrc:/terrain.svg"
         asynchronous:true;sourceSize.width:root.lite?640:1100;fillMode:Image.PreserveAspectCrop;opacity:catalog.dark?.13:.18}
@@ -268,7 +312,8 @@ Window {
             id:main;x:root.wide?side.width+6:0;y:!root.wide&&root.expanded?side.height+4:0;width:body.width-x;height:body.height-y
             Item {id:tools;y:body.barSpace;width:main.width;height:catalog.lookupInfo?127:89
             Row {id:head;visible:!picker.picking;height:40;spacing:7
-                transform:Arrival {id:mobileHeading;lightweight:true;epoch:root.tab*10+root.mode+catalog.page*100}
+                opacity:root.lite?1:mobileHeading.progress
+                transform:Arrival {id:mobileHeading;pageEntry:true;lightweight:true;epoch:root.tab*10+root.mode+catalog.page*100}
                 Rectangle {width:5;y:9;height:22;color:root.yellow;rotation:10}
                 Label {text:root.pages[root.tab];font.bold:true;font.pixelSize:main.width<350?16:18;height:40}
                 Label {visible:main.width>=338;text:catalog.total;color:root.dim;height:40;font.pixelSize:12}
@@ -307,11 +352,14 @@ Window {
                 onDragStarted:clipArea.stopTransition()
                 keyNavigationEnabled:false
                 visible:root.mode!==3;model:visible?catalog:null;clip:true
-                boundsBehavior:Flickable.StopAtBounds;reuseItems:true;cacheBuffer:Math.min(680,cellHeight*2)
+                boundsBehavior:Flickable.StopAtBounds;reuseItems:true
+                property bool deferCache:false
+                function resumeCache(){deferCache=false}
+                cacheBuffer:deferCache?0:Math.min(680,cellHeight*2)
                 cellWidth:Math.floor(width/root.columns);cellHeight:root.mode===1?[88,108,140][root.scaleIndex]:Math.round((cellWidth-6)*.5625)+(root.mode===2?58:79)
 
                 delegate:Item {required property var entry;required property int index;width:list.cellWidth;height:list.cellHeight
-                    PocketCard {entry:parent.entry;row:parent.index;width:parent.width-6;height:parent.height-6}
+                    PocketCard {inView:!root.isGliding&&parent.y+height>list.contentY&&parent.y<list.contentY+list.height;entry:parent.entry;row:parent.index;width:parent.width-6;height:parent.height-6}
                 }
                 Basic.ScrollBar.vertical:Basic.ScrollBar {width:5}
             }
@@ -339,6 +387,7 @@ Window {
                 Timer {id:rebuild;interval:80;onTriggered:flow.reflow()}
                 Repeater {model:flow.visible?Math.min(flow.capacity,catalog.count):0
                     PocketCard {
+                        inView:!root.isGliding&&y+height>flow.contentY&&y<flow.contentY+flow.height
                         required property int index
                         row:flow.first+(index-flow.first%flow.capacity+flow.capacity)%flow.capacity
                         entry:root.revision>=0?catalog.tile(row):({})
@@ -358,12 +407,18 @@ Window {
             }
         }
     }
+    component PersonalEntry:Arrival {
+        pageEntry:true
+        shown:root.profile
+    }
     Flickable {
-        visible:root.profile;clip:true;width:root.width;height:root.height-dock.height
+        id:myPage;visible:root.profile;clip:true;width:root.width;height:root.height-dock.height
         contentHeight:personal.height+36;boundsBehavior:Flickable.StopAtBounds
         Column {
             id:personal;width:Math.min(560,parent.width-28);anchors.horizontalCenter:parent.horizontalCenter;y:16;spacing:12
             Rectangle {
+                transform:PersonalEntry {id:profileIn}
+                opacity:profileIn.opacity
                 width:parent.width;height:116;color:root.sheet
                 Rectangle {width:parent.width;height:4;color:root.yellow}
                 Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;width:62;height:62;x:18;y:28}
@@ -371,6 +426,8 @@ Window {
                 Label {x:94;y:62;width:parent.width-96;color:root.dim;text:catalog.stats;font.pixelSize:13}
             }
             Row {width:parent.width;spacing:4
+                transform:PersonalEntry {id:shortcutsIn;sequence:1}
+                opacity:shortcutsIn.opacity
                 Repeater {model:root.showDrives||root.groups.length?["我的收藏","浏览历史",root.resourceTitle]:["我的收藏","浏览历史"]
                     Command {required property int index;required property string modelData
                         stacked:true;symbol:["star","clock","source"][index];title:modelData;width:Math.floor((personal.width+4)/(root.showDrives||root.groups.length?3:2))-4;height:74
@@ -380,12 +437,21 @@ Window {
             }
             Row {
                 width:parent.width;spacing:8
+                transform:PersonalEntry {id:editIn;sequence:2}
+                opacity:editIn.opacity
                 Command {symbol:"plus";title:"新增游戏";width:(parent.width-8)/2;height:50;onClicked:root.startEdit("",false)}
                 Command {symbol:"share";title:"导出卡片包";width:(parent.width-8)/2;height:50;onClicked:root.startEdit("",true)}
             }
-            Command {symbol:"source";title:"导入卡片 / 在线更新";height:50;width:parent.width;onClicked:reader.open()}
-            Command {symbol:"settings";title:"浏览设置";height:50;width:parent.width;onClicked:root.openSheet(1)}
+            Column {
+                width:parent.width;spacing:personal.spacing
+                transform:PersonalEntry {id:toolsIn;sequence:3}
+                opacity:toolsIn.opacity
+                Command {symbol:"source";title:"导入卡片 / 在线更新";height:50;width:parent.width;onClicked:reader.open()}
+                Command {symbol:"settings";title:"浏览设置";height:50;width:parent.width;onClicked:root.openSheet(1)}
+            }
             Rectangle {color:root.sheet;width:parent.width;height:notice.height+32
+                transform:PersonalEntry {id:termsIn;sequence:4}
+                opacity:termsIn.opacity
                 Notice {id:notice;includeSoftware:true;x:16;y:16;width:parent.width-32}
             }
         }
@@ -394,15 +460,18 @@ Window {
         id:dock;anchors.bottom:parent.bottom;width:parent.width;height:root.height<530?52:63;color:root.sheet
         readonly property int current:root.profile||root.tab===1?3:root.tab===3?0:root.tab===2?2:1
         Rectangle {width:parent.width;height:1;color:root.line}
-        Rectangle {x:dock.current*dock.width/4;width:dock.width/4;height:3;color:root.yellow
-            Behavior on x {NumberAnimation {duration:root.motionMode===2?0:165;easing.type:Easing.OutCubic}}
+        Item {
+            id:tabMark;x:dock.current*dock.width/4;width:dock.width/4;height:parent.height
+            Rectangle {anchors.fill:parent;color:root.yellow;opacity:.13}
+            Rectangle {width:parent.width;height:3;color:root.yellow}
+            Behavior on x {NumberAnimation {duration:root.motionMode===2?0:root.lite?85:130;easing.type:Easing.BezierSpline;easing.bezierCurve:[.2,.8,.2,1,1,1]}}
         }
         Row {width:parent.width;y:3
-            Repeater {model:["推荐","目录","历史","我的"]
-                Command {required property int index;required property string modelData
+            Repeater {id:dockTabs;model:["推荐","目录","历史","我的"]
+                NavCommand {required property int index;required property string modelData
+                    current:dock.current===index
                     title:modelData;stacked:true;symbol:["award","library","clock","person"][index]
                     width:dock.width/4;height:dock.height-3;flat:true
-                    Rectangle {anchors.fill:parent;color:root.yellow;opacity:parent.index===dock.current?.13:0}
                     onClicked:root.navigate([3,0,2,4][index])
                 }
             }
@@ -415,16 +484,86 @@ Window {
         function onImported(){poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}
     }
     Loader {id:sheetLoader;active:root.panel>0;anchors.fill:parent;source:"MobileSheet.qml"}
-    Rectangle {id:toast;transform:Arrival {shown:toast.visible;distance:12}
-        visible:false;anchors.horizontalCenter:parent.horizontalCenter;y:root.height-98;width:160;height:40;color:root.yellow;Label {anchors.centerIn:parent;id:toastLabel;color:"#1c201a";text:"已复制到剪贴板"}}
-    Timer {id:hideToast;interval:1200;onTriggered:toast.visible=false}
+    StatusTip {id:toast;clearance:root.panel?24:80;blocked:reader.visible||shareWindow.active||!!editor.item}
     Timer {
         running:benchMode&&typeof designProbe!=="undefined";interval:390;repeat:true
+        id:mobileProbe
+        property bool reversed:false
+        property int swipeWaits:0
+        property int sectionIndex:0
         property int step:0
         function shot(n){if(!designProbe.shot(root,n))Qt.exit(101)}
         onTriggered:{
+            if(Qt.application.arguments.includes("--reverse-tour")){
+                if(step===0){
+                    root.show(1)
+                    sheetLoader.item.settlingChanged.connect(function(){
+                        if(!mobileProbe.reversed&&root.opened===2&&sheetLoader.item.settling){
+                            mobileProbe.reversed=true
+                            designProbe.swipe(sheetLoader.item,131,0)
+                        }
+                    })
+                }
+                if(step===1)designProbe.swipe(sheetLoader.item,-130,0)
+                if(step===6){
+                    if(!reversed||root.opened!==1||root.zoom||sheetLoader.item.swiping||sheetLoader.item.settling){Qt.exit(144);return}
+                    catalog.motion=2
+                    designProbe.swipe(sheetLoader.item,131,0)
+                }
+                if(step===8){
+                    if(root.opened!==0||sheetLoader.item.settling||root.zoom){Qt.exit(145);return}
+                    console.log("PASS early reverse swipe, settled index, motion off, no zoom")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--profile-tour")){
+                if(step===0){root.navigate(4);if(!profileIn.running||!termsIn.running||dockTabs.itemAt(3).contentProgress===1){Qt.exit(247);return}}
+                if(step===2){
+                    if(profileIn.running||termsIn.running||termsIn.opacity!==1||Math.abs(tabMark.x-3*dock.width/4)>1){Qt.exit(248);return}
+                    if(!designProbe.shot(root,68)){Qt.exit(249);return}
+                    root.navigate(0);root.navigate(4);root.navigate(2)
+                    if(termsIn.running||profileIn.running||dockTabs.itemAt(3).contentProgress!==1){Qt.exit(250);return}
+                    catalog.motion=2;root.navigate(4)
+                    if(termsIn.running||termsIn.opacity!==1){Qt.exit(251);return}
+                    root.navigate(0);catalog.motion=0;root.lite=true;root.navigate(4)
+                    if(termsIn.running||profileIn.running){Qt.exit(252);return}
+                    console.log("PASS profile stagger, rapid tabs, reduced load and motion off");Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--motion-tour")){
+                if(step===0){
+                    if(root.lite||root.motionMode!==0){console.log("unexpected defaults",root.lite,root.motionMode);Qt.exit(215);return}
+                    root.show(0)
+                }
+                if(step===1)designProbe.send(sheetLoader.item.favoriteButton,0)
+                if(step===2){
+                    if(!root.game.favorite||!burst.active||!burst.item){Qt.exit(216);return}
+                    shot(94)
+                }
+                if(step===7){
+                    if(burst.active){Qt.exit(217);return}
+                    designProbe.send(sheetLoader.item.favoriteButton,0)
+                    if(root.game.favorite||burst.active){Qt.exit(218);return}
+                    catalog.motion=2
+                    designProbe.send(sheetLoader.item.favoriteButton,0)
+                    if(!root.game.favorite||burst.active){Qt.exit(219);return}
+                    console.log("PASS standard defaults, favorite burst, cleanup, deselection and motion off")
+                    Qt.quit()
+                }
+                ++step;return
+            }
             if(step===0){if(catalog.count!==catalog.pageSize){Qt.exit(102);return};shot(20);designProbe.send(filterToggle,0)}
             if(step===1){if(!root.expanded){Qt.exit(103);return};shot(21);designProbe.send(filterToggle,0);designProbe.send(openOptions,0)}
+            if(step===2&&Qt.application.arguments.includes("--settings-tour")){
+                const nav=sheetLoader.item?.navigation
+                if(!nav||!nav.visible||nav.current!==sectionIndex){Qt.exit(214);return}
+                shot(90+sectionIndex)
+                if(++sectionIndex===nav.count){console.log("PASS browsing settings categories");Qt.quit();return}
+                designProbe.send(nav.itemAt(sectionIndex),0)
+                return
+            }
             if(step===2){if(root.panel!==1||!sheetLoader.item){Qt.exit(104);return};shot(22);root.back();root.lite=false;catalog.dark=true;root.width=320;root.height=720;root.setSize(0);root.choose(2)}
             if(step===3){shot(23);designProbe.send(sortTrigger,0)}
             if(step===4){if(root.panel!==3||!sheetLoader.item){Qt.exit(105);return};shot(24);designProbe.send(sheetLoader.item.sortItem(8),0)}
@@ -484,6 +623,10 @@ Window {
                 root.top();root.show(1)
             }
             if(step===19)designProbe.swipe(sheetLoader.item,-130,0)
+            // A busy renderer can deliver release and the probe in the same frame.
+            // Bound the wait and still require both exact indices and a closed zoom.
+            if((step===20||step===21)&&sheetLoader.item?.swiping&&swipeWaits++<2)return
+            swipeWaits=0
             if(step===20){
                 console.log("after swipe",root.opened,root.zoom)
                 if(root.opened!==2||root.zoom){Qt.exit(189);return}

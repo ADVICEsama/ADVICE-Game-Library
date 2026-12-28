@@ -3,6 +3,7 @@ Rectangle {
     id:tile
     required property var entry
     required property int row
+    required property bool inView
     property bool lineMode:root.mode===1
     property bool mini:root.mode===2
     color:root.sheet;border.color:root.line
@@ -18,6 +19,7 @@ Rectangle {
 
         }
     TapHandler {
+        id:touch
         gesturePolicy:TapHandler.DragThreshold
         property int pressedRow:-1
         property bool stopping:false
@@ -26,7 +28,7 @@ Rectangle {
             if(stopping||pressedRow!==tile.row||root.panel||root.isGliding)return
             if(picker.picking){picker.toggle(tile.row);return}
             const p=point.position
-            if(p.y<36&&p.x>=tile.width-36)root.favorite(tile.row)
+            if(p.y<36&&p.x>=tile.width-36)root.favorite(tile.row,starIcon)
             else if(p.y<34&&p.x<badge.width+5)root.copy(tile.entry.number)
             else root.show(tile.row)
         }
@@ -47,7 +49,7 @@ Rectangle {
             }
         }
         Image {anchors.fill:parent;asynchronous:true;cache:true;source:tile.entry.thumb||"";sourceSize.width:root.lite?(tile.lineMode?180:280):420;fillMode:Image.PreserveAspectCrop}
-        Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:3;color:["#58dbe7","#ffef01","#ef82c1","#8996f7"][tile.entry.tone||0]}
+        CoverLight {active:touch.pressed&&!root.isGliding&&!touch.stopping;color:["#58dbe7","#ffef01","#ef82c1","#8996f7"][tile.entry.tone||0]}
     }
     Rectangle {
         id:badge;x:4;y:4;height:27;width:Math.min(parent.width-38,Math.max(38,serial.implicitWidth+11));color:"#e6212428"
@@ -56,13 +58,13 @@ Rectangle {
             width:parent.width-7;horizontalAlignment:Text.AlignHCenter;fontSizeMode:Text.HorizontalFit;minimumPixelSize:9}
 
     }
-    Rectangle {width:30;height:30;anchors.right:parent.right;anchors.rightMargin:4;y:4;Accessible.role:Accessible.Button;Accessible.onPressAction:root.favorite(tile.row)
+    Rectangle {id:starButton;width:30;height:30;anchors.right:parent.right;anchors.rightMargin:4;y:4;Accessible.role:Accessible.Button;Accessible.onPressAction:root.favorite(tile.row,starIcon)
         Accessible.name:tile.entry.favorite?"取消收藏":"收藏";color:tile.entry.favorite?root.yellow:"#df202428"
-        Glyph {symbol:"star";ink:tile.entry.favorite?"#191b19":"white";anchors.centerIn:parent}
+        FavoriteStar {id:starIcon;gameKey:tile.entry.id||"";solid:!!tile.entry.favorite;ink:tile.entry.favorite?"#191b19":"white";anchors.centerIn:parent}
     }
     Column {
         x:tile.lineMode?art.width+9:6;y:tile.lineMode?12:art.height+5;width:parent.width-x-5;spacing:2
-        Label {text:tile.entry.name||"";width:parent.width-(tile.lineMode?32:0);height:21;font.bold:true;font.pixelSize:tile.width<140?13:15}
+        TrackTitle {id:ticker;inView:!root.isGliding&&!root.panel&&!picker.picking&&tile.inView;original:tile.entry.name||"";width:parent.width-(tile.lineMode?32:0);height:21;font.bold:true;font.pixelSize:tile.width<140?13:15}
         Label {text:(tile.entry.source||"")+(tile.width>=150?"  ·  "+(tile.entry.platform||""):"");width:parent.width;height:18;color:root.dim;font.pixelSize:tile.width<130?11:12}
         Label {visible:!tile.mini;width:parent.width;height:18;color:root.dim;font.pixelSize:12;text:(tile.entry.rating>=0?"★ "+tile.entry.rating+"  ":"")+(tile.entry.tags||"")}
     }

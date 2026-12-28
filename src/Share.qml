@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic as Basic
 
 Rectangle {
     id: shade
+    function dismiss(){if(!poster.exporting)shareIn.leave()}
     Timer {
         running:Qt.application.arguments.includes("--test-share") && (typeof qaMode!=="undefined"?qaMode:benchMode)
         interval:200;repeat:true
@@ -14,11 +15,14 @@ Rectangle {
             Qt.exit(0)
         }
     }
-    color: "#a4101615"
+    color: Qt.rgba(.063,.086,.082,.643*shareIn.opacity)
     focus: true
-    MouseArea {anchors.fill:parent;onClicked:poster.close();onWheel:function(w){w.accepted=true}}
+    MouseArea {anchors.fill:parent;onClicked:dismiss();onWheel:function(w){w.accepted=true}}
     Rectangle {
         id: box
+        transform:Arrival {id:shareIn;shown:box.visible;dialog:true;onDeparted:poster.close()}
+        opacity:shareIn.opacity
+        enabled:!shareIn.leaving
         width: Math.min(1180,shade.width-(shade.width<600?16:64))
         height: Math.min(shade.height-(shade.height<520?14:52),Math.max(222,158+(picture.sourceSize.width?picture.sourceSize.height*viewport.width/picture.sourceSize.width:viewport.width/2)))
         anchors.centerIn:parent
@@ -31,7 +35,7 @@ Rectangle {
             Rectangle {width:box.width/4;height:3;color:"#f352ff"}
         }
         Label {x:14;y:6;height:44;text:"分享游戏";font.bold:true;font.pixelSize:18}
-        Action {anchors.right:parent.right;anchors.rightMargin:9;y:8;width:36;height:36;text:"×";size:21;onClicked:poster.close()}
+        Action {anchors.right:parent.right;anchors.rightMargin:9;y:8;width:36;height:36;text:"×";size:21;onClicked:dismiss()}
         Flickable {
             id:viewport;x:12;y:52;width:parent.width-24;height:parent.height-146
             clip:true;contentWidth:Math.max(width,picture.width);contentHeight:Math.max(height,picture.height)

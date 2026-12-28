@@ -9,6 +9,7 @@
 #ifdef Q_OS_WIN
 #include "PointerProbe.h"
 #include <QDragEnterEvent>
+#include <QScopeGuard>
 #include <QMimeData>
 #include <windows.h>
 #include <bcrypt.h>
@@ -113,16 +114,15 @@ int main(int argc,char**argv){
     QSurfaceFormat format=QSurfaceFormat::defaultFormat();format.setSwapInterval(1);QSurfaceFormat::setDefaultFormat(format);
     QGuiApplication app(argc,argv);
     const QString incoming,previewSite;
+    const auto args=app.arguments();
 #else
-int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,const QString &previewSite){
+int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,bool &returnHome,const QString &incoming,const QString &previewSite){
     clockMs.start();
     app.setQuitOnLastWindowClosed(true);
-    const auto options=app.arguments();
-    const bool self=options.contains("--self-test");
-    const bool test=self||options.contains("--bench")||options.contains("--demo")||options.contains("--test-records");
+    const bool self=args.contains("--self-test");
+    const bool test=self||args.contains("--bench")||args.contains("--demo")||args.contains("--test-records");
 #endif
     app.setOrganizationName("MaoMaoOpen"); app.setApplicationName("Viewer");
-    auto args=app.arguments();
     const bool demo=args.contains("--demo"),bench=args.contains("--bench");
     QDir home(QCoreApplication::applicationDirPath());
     if(bench||demo){
@@ -149,6 +149,8 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
     const bool mobile=args.contains("--mobile");
     QString site;
     QFile bundle;
+    const uchar *registered=nullptr;
+    auto releaseBundle=qScopeGuard([&]{if(registered)QResource::unregisterResource(registered);});
     const auto portable=home.filePath("viewer.data");
     standalone=args.contains("--bundle")||QFileInfo::exists(portable);
     if(standalone){
@@ -162,6 +164,7 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
             if(!test)MessageBoxW(nullptr,L"游戏资料包不完整，请重新获取原始 EXE。",L"猫猫游戏库",MB_ICONERROR);
             return 12;
         }
+        registered=data;
         if(bench)qInfo()<<"verified";
         site=":/viewer";
     }else if(!previewSite.isEmpty())site=previewSite;
@@ -179,6 +182,30 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
     }
     if(bench)qInfo()<<"loaded"<<catalog.rowCount()<<"software"<<software;
     auto images=new CardImages;
+#ifdef Q_OS_WIN
+    // Compare the very same synthetic site using the production card image provider.
+    // The round trip stays in memory and never touches the user's installed library.
+    if(bench&&args.contains("--qa-packed-site")){
+        if(!args.contains("--site")||standalone||!incoming.isEmpty())return 135;
+        QDir fixture(site);
+        QMap<QString,QString> files;
+        files.insert("data/games.js",fixture.filePath("data/games.js"));
+        for(const auto &area:{"media/thumb","media/lite","media/full","assets"}){
+            QDir dir(fixture.filePath(area));
+            for(const auto &info:dir.entryInfoList(QDir::Files|QDir::NoSymLinks)){
+                const QString key=QString(area)+"/"+info.fileName();
+                if(cards::valid(key))files.insert(key,info.filePath());
+            }
+        }
+        try{
+            const auto transient=QUuid::createUuid().toString();
+            images->images=cards::unpack(cards::pack(files,transient),transient);
+            const auto payload=images->images.take("data/games.js");
+            if(!catalog.parse("image://cards/fixture/",payload,false)){delete images;return 136;}
+        }catch(...){delete images;return 136;}
+        qInfo()<<"packed fixture"<<catalog.rowCount()<<images->images.size();
+    }
+#endif
     if(bench&&args.contains("--qa-profile")){
         Reader r(catalog,images,true);
         auto loadPack=[&](const QString &arg){
@@ -268,15 +295,10 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
     ctx->setContextProperty("benchMode",bench);
     ctx->setContextProperty("software",software);
     ctx->setContextProperty("liteBench",args.contains("--lite"));
-    #ifdef Q_OS_WIN
-    MEMORYSTATUSEX mem{};mem.dwLength=sizeof(mem);
-    bool modest=QThread::idealThreadCount()<=4||(GlobalMemoryStatusEx(&mem)&&mem.ullTotalPhys<=8ull*1024*1024*1024);
-    #else
+    #ifndef Q_OS_WIN
     engine.addImageProvider("remote",new RemoteImages);
     engine.addImageProvider("library",new AssetImages);
-    bool modest=true;
     #endif
-    ctx->setContextProperty("defaultLite",!test&&modest);
     ctx->setContextProperty("compareOnly",args.contains("--compare"));
     if(bench){
         auto start=args.value(args.indexOf("--started")+1).toULongLong(),unpack=args.value(args.indexOf("--unpacked")+1).toULongLong();
@@ -341,8 +363,23 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
         form->setProperty("expanded","genres");app.processEvents();
         form->setProperty("expanded","");app.processEvents();
         auto summary=win->findChild<QObject*>("mobileSummary");
-        if(!summary||!summary->setProperty("text","line 1\n第二行")||!QMetaObject::invokeMethod(form,"submit"))return 106;
+        if(!summary||!summary->setProperty("text","line 1\n第二行"))return 106;
+        auto back=[&](){return QMetaObject::invokeMethod(win,"requestBack");};
+        auto settle=[&](){
+            QElapsedTimer elapsed;elapsed.start();
+            while(elapsed.elapsed()<270){app.processEvents();QThread::msleep(5);}
+        };
+        if(!back()||form->property("confirmMode").toInt()!=1)return 131;
+        settle();
+        if(!back()||!back())return 132;
+        settle();
+        if(win->findChild<QObject*>("mobileEditor")!=form||form->property("confirmMode").toInt()!=0||
+           summary->property("text").toString()!="line 1\n第二行")return 133;
+        if(!QMetaObject::invokeMethod(form,"submit"))return 106;
         if(!wait(reader)||!error.isEmpty())return 107;
+        settle();
+        if(win->findChild<QObject*>("mobileEditor"))return 134;
+        qInfo()<<"PASS unsaved confirmation, repeated back, retained text and editor cleanup";
         auto now=reader.draft(id)["item"].toMap();
         if(now["summary"].toString()!="line 1\n第二行"||old["cover"]!=now["cover"])return 108;
         const auto before=read(editPath);
@@ -486,6 +523,10 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,
         QTimer::singleShot(55000,&app,[]{qWarning()<<"TIMEOUT";QCoreApplication::exit(5);});
     }
     int result=app.exec();
+#ifdef MAOMAO_UNIFIED
+    returnHome=w->property("returningHome").toBool();
+    if(bench&&args.contains("--return-tour")&&!returnHome&&!result)result=150;
+#endif
     if(bench||demo)qInfo()<<"event-loop-end";
     return result;
 }

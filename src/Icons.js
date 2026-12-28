@@ -1,4 +1,5 @@
 var paths={
+    leave:'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
     person:'M12 3a4.3 4.3 0 1 0 .01 0M4 21v-2a8 5 0 0 1 16 0v2z',
     prev:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',
     paste:'M7 5H4v16h16V5h-3M8 3h8v5H8zM8 12h8M8 16h6',
@@ -9,7 +10,8 @@ var paths={
     flow:'M3 4h7v10H3zM3 17h7v3H3zM14 4h7v4h-7zM14 11h7v9h-7z',
     shuffle:'M2 5h4l12 14h4M17 15l4 4-4 4M2 19h4l4-5M14 9l4-4h4M17 1l4 4-4 4',
     guide:'M2 4h6l4 2 4-2h6v15h-6l-4 2-4-2H2zM12 6v15',
-    review:'M3 4h18v13H9l-5 4v-4H3zM7 9h10M7 12h6',tag:'M3 3h9l10 10-9 9L3 12zM7 7h2v2H7z',source:'M2 5h8l2 3h10v12H2zM2 11h20',clear:'M4 4l16 16M20 4 4 20',split:'M3 5h7v5h11M10 10v9h11M17 6l4 4-4 4M17 15l4 4-4 4',save:'M3 3h14l4 4v14H3zM7 3v7h9V3M8 21v-7h8v7',copy:'M8 8h13v13H8zM4 16H3V3h13v1',share:'M12 3h9v9M21 3 9 15M8 5H3v16h16v-5',
+    review:'M3 4h18v13H9l-5 4v-4H3zM7 9h10M7 12h6',tag:'M3 3h9l10 10-9 9L3 12zM7 7h2v2H7z',cloud:"M6 19h12a4.5 4.5 0 0 0 1-8.9A7 7 0 0 0 5.4 9 5 5 0 0 0 6 19Z M12 9v7m-3-3 3 3 3-3",
+    source:'M2 5h8l2 3h10v12H2zM2 11h20',clear:'M4 4l16 16M20 4 4 20',split:'M3 5h7v5h11M10 10v9h11M17 6l4 4-4 4M17 15l4 4-4 4',save:'M3 3h14l4 4v14H3zM7 3v7h9V3M8 21v-7h8v7',copy:'M8 8h13v13H8zM4 16H3V3h13v1',share:'M12 3h9v9M21 3 9 15M8 5H3v16h16v-5',
     more:'M3 11h2v2H3zM11 11h2v2h-2zM19 11h2v2h-2z',
     minimize:'M4 16h16',maximize:'M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6',
     restore:'M4 8h12v12H4z M8 5V4h12v12h-1',close:'M5 5l14 14M19 5 5 19',

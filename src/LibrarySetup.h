@@ -11,6 +11,8 @@
 class LibrarySetup final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString recent READ recent CONSTANT)
+    Q_PROPERTY(int motion READ motion CONSTANT)
+    Q_PROPERTY(bool lite READ lite CONSTANT)
     Q_PROPERTY(QString suggested READ suggested CONSTANT)
 public:
     QString selected,incoming,previewSite;
@@ -111,6 +113,13 @@ public:
         }));
     }
     bool working=false;
+    int motion()const{
+        QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"MaoMaoOpen","NativePreview");
+        return qBound(0,prefs.value("motion",prefs.value("simple",false).toBool()?1:0).toInt(),2);
+    }
+    bool lite()const{
+        return QSettings(QSettings::IniFormat,QSettings::UserScope,"MaoMaoOpen","NativePreview").value("ui/lite",0).toBool();
+    }
     QString recent()const{return QSettings("MaoMaoOpen","Libraries").value("recent").toString();}
     QString suggested()const{return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)+"/MaoMaoLibraries";}
     Q_INVOKABLE QString browse(QString current){

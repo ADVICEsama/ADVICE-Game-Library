@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic as Basic
 Column {
     id:box
     property bool global:false
+    property bool separateHeader:false
     property bool showGlobal:true
     property bool custom:false
     property bool mobile:false
@@ -38,13 +39,13 @@ Column {
         background:Rectangle {color:root.color;border.color:parent.activeFocus?root.ink:root.line}
     }
     Action {
-        objectName:"showGlobalDrives";visible:box.global;width:parent.width;alignLeft:true
+        objectName:"showGlobalDrives";visible:box.global&&!box.separateHeader;width:parent.width;alignLeft:true
         height:box.mobile?46:38;selected:box.showGlobal
         text:(box.showGlobal?"☑  ":"□  ")+"显示全库网盘入口"
         onClicked:{box.showGlobal=!box.showGlobal;box.edited()}
     }
     Label {
-        visible:box.global;width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:13
+        visible:box.global&&!box.separateHeader;width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:13
         text:box.showGlobal?"适合多个网盘存放同一套资源。单作链接在「编辑游戏 → 下载入口」中设置。":"仅在游戏详情和分享图中展示下载入口。勾选沿用的游戏仍使用下方链接，全部留空可取消默认链接。"
     }
     Action {
@@ -55,6 +56,7 @@ Column {
     }
     Label {
         width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:13
+        visible:!box.separateHeader
         text:!box.global&&!box.custom?(((box.defaults.entries||[]).map(e=>e.name).join("   ·   ")||"尚未设置全库网盘")+"  ·  取消勾选可填写本作专属链接。"):
             (box.global?"链接随卡片包公开。":"只显示本作的入口。留空可隐藏下载。")+" 名称和 ID 可自动生成，同组 ID 不可重复。"
     }

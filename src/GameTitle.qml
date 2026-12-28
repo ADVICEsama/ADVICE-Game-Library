@@ -8,6 +8,7 @@ Label {
     readonly property bool mixed: /[\u2070-\u209f\u2160-\u2188]/.test(original)
     text: /[\u2070-\u209f\u2160-\u2188]/.test(original) ? "" : original
     Loader {
+        id:symbols
         active: label.mixed
         anchors.fill: parent
         sourceComponent: Text {

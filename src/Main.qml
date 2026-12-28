@@ -4,7 +4,8 @@ import QtQuick.Window
 
 Window {
     id: root
-    Loader {active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
+    FavoriteBurst {id:burst}
+    Loader {id:shareWindow;active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
     Timer {
         running:benchMode&&Qt.application.arguments.includes("--test-share")
         interval:200;repeat:true;property int ticks:0
@@ -29,8 +30,16 @@ Window {
     readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
     readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml";focus:active}
+    property bool returningHome:false
     component WindowButtons: Row {
         spacing:6
+        property alias exitRole:leaveViewer
+        Command {
+            id:leaveViewer;symbol:"leave";title:reader.visible||root.width>=1200?"退出观众端":""
+            hint:"退出观众端，返回首页";flat:true;enabled:!reader.busy
+            onClicked:{root.returningHome=true;root.close()}
+        }
+        Rectangle {height:22;width:1;y:8;color:root.line}
         Command {symbol:"minimize";hint:"最小化";flat:true;onClicked:root.showMinimized()}
         Command {symbol:root.visibility===Window.Maximized?"restore":"maximize";hint:"最大化或还原";flat:true;onClicked:root.maximize()}
         Command {objectName:"exitViewer";symbol:"close";hint:"退出猫猫游戏库";flat:true;danger:true;onClicked:root.close()}
@@ -38,7 +47,7 @@ Window {
     Item {
         visible:reader.visible;z:10000;width:root.width;height:52
         MouseArea {anchors.fill:parent;onPressed:root.startSystemMove();onDoubleClicked:root.maximize()}
-        WindowButtons {anchors.right:parent.right;anchors.rightMargin:8;y:9}
+        WindowButtons {id:importButtons;anchors.right:parent.right;anchors.rightMargin:8;y:9}
     }
     Connections {target:reader
         function onImported(){poster.close();panels.close();root.tab=0;root.order=8;root.reset()}
@@ -59,7 +68,7 @@ Window {
     property int tab: 0
     property int mode: Math.max(0,Math.min(3,catalog.option("mode",0)))
     property int density: catalog.option("density",0)
-    property bool lite: benchMode?liteBench:!!catalog.option("lite",defaultLite?1:0)
+    property bool lite: benchMode?liteBench:!!catalog.option("lite",0)
     property bool paged: !!catalog.option("paged",0)
     property bool online: !!catalog.option("online",1)
     property int engine: catalog.option("engine",1)
@@ -67,9 +76,8 @@ Window {
     property int revision: 0
     property int slide: 0
     property var selectedKeys: []
-    property string message: ""
     property bool waitingManager:false
-    function notify(text){message=text;tip.visible=true;tipTime.restart()}
+    function notify(text){tip.show(text)}
     function filterCode(){
         let tags=[]
         for(let group of catalog.groups)
@@ -102,7 +110,10 @@ Window {
         if(!catalog.reload()){notify("目录读取失败，保留原来的列表");return}
         selectedKeys=[];apply();notify("已更新目录")
     }
-    onActiveChanged:if(active&&waitingManager){waitingManager=false;refreshLibrary()}
+    onActiveChanged:{
+        if(active&&waitingManager){waitingManager=false;refreshLibrary()}
+        if(!active&&hoverCard)clearPreview()
+    }
     readonly property int pageCount:Math.max(1,Math.ceil(catalog.total/catalog.pageSize))
     // One notch follows the current layout. Keep the animation alive across
     // successive events so bursts also move on slower software renderers.
@@ -168,8 +179,8 @@ Window {
         enabled:viewport.visible&&root.opened<0&&!panels.opened&&!sorter.expanded&&!quick.active
         onWheel:event=>root.scrollGames(viewport,event)
     }
-    onWidthChanged:stopWheel()
-    onHeightChanged:stopWheel()
+    onWidthChanged:{stopWheel();if(hoverCard)clearPreview()}
+    onHeightChanged:{stopWheel();if(hoverCard)clearPreview()}
     onMotionModeChanged:stopWheel()
     function turnPage(i){
         stopWheel()
@@ -184,7 +195,7 @@ Window {
     }
     Connections {
         target:catalog
-        function onResultsChanged(){root.stopWheel();if(root.mode===3)flow.arrange(0);root.revision++}
+        function onResultsChanged(){root.clearPreview();root.stopWheel();if(root.mode===3)flow.arrange(0);root.revision++}
         function onDataChanged(){root.revision++}
     }
     property int order: 8
@@ -214,6 +225,7 @@ Window {
     }
     function changeMode(i) {
         stopWheel()
+        clearPreview()
         let anchor = mode===3?catalog.firstAt(flow.contentY):Math.floor(Math.max(0,grid.contentY-grid.originY)/grid.cellHeight)*grid.cols
         mode=i;catalog.remember("mode",i)
         anchor=Math.max(0,Math.min(catalog.count-1,anchor))
@@ -223,19 +235,22 @@ Window {
     }
     function show(r) {
         if(picker.picking){picker.toggle(r);return}
+        const direction=opened<0?0:Math.sign(r-opened)
         stopWheel()
         if(paged&&r===-1&&catalog.page>0){turnPage(catalog.page-1);r=catalog.count-1}
         if(paged&&r===catalog.count&&(catalog.page+1)*catalog.pageSize<catalog.total){turnPage(catalog.page+1);r=0}
         if(r<0||r>=catalog.count)return
-        clearPreview();quick.active=false;grid.forceActiveFocus()
+        clearPreview();quick.active=false;burst.active=false;grid.forceActiveFocus()
         if(query.text)catalog.rememberSearch(query.text)
         slide=0;game=catalog.get(r)
         opened=r;catalog.visit(r)
         details.active=true
-        if(details.item)details.item.present()
+        if(details.item)details.item.present(direction)
     }
-    function dismiss() {opened=-1;zoom.visible=false;slide=0;game={};grid.forceActiveFocus()}
-    function favorite(r){
+    function dismiss() {burst.active=false;opened=-1;zoom.visible=false;slide=0;game={};grid.forceActiveFocus()}
+    function favorite(r,anchor){
+        clearPreview()
+        if(anchor)burst.play(anchor,!catalog.tile(r).favorite)
         catalog.favorite(r)
         if(opened>=0){
             if(tab===1)dismiss()
@@ -247,7 +262,7 @@ Window {
         catalog.copy(value);notify("已复制到剪贴板")
     }
     function maximize(){if(visibility===Window.Maximized)showNormal();else showMaximized()}
-    Shortcut {sequence:"Escape"; onActivated: {if((!!poster && poster.opened))poster.close();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)root.dismiss();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
+    Shortcut {sequence:"Escape"; onActivated: {if((!!poster && poster.opened))shareWindow.item?.dismiss();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)details.item.closeDetail();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
     Shortcut {sequence:"Left";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(-1)}
     Shortcut {sequence:"Right";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(1)}
     Shortcut {sequence:"Ctrl+F";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:{query.forceActiveFocus();query.selectAll()}}
@@ -277,18 +292,26 @@ Window {
         }
         Row {
             id:primaryTabs;x:root.width<1100?182:197;height:69;y:3
+            readonly property int unit:root.width<1100?62:82
             Repeater {
                 model:["目录","收藏","最近","推荐"]
-                delegate: Command {
+                delegate: NavCommand {
                     required property int index
                     required property string modelData
+                    current:index===root.tab
                     symbol:["library","star","clock","award"][index]
-                    title:modelData;flat:true;width:root.width<1100?62:82;height:69;size:14
-                    Rectangle {width:parent.width;height:3;anchors.bottom:parent.bottom;color:root.yellow;visible:root.tab===parent.index}
-                    Rectangle {anchors.fill:parent;color:root.yellow;opacity:root.tab===parent.index ? 0.105 : 0}
+                    title:modelData;flat:true;width:primaryTabs.unit;height:69;size:14
                     onClicked:{if(index===2&&root.tab!==2){root.beforeHistory=root.order;root.order=0}else if(index!==2&&root.tab===2&&root.order===0)root.order=root.beforeHistory;root.tab=index;root.apply()}
                 }
             }
+        }
+        Item {
+            property real position:root.tab
+            x:primaryTabs.x+Math.round(position*primaryTabs.unit);y:primaryTabs.y
+            width:primaryTabs.unit;height:primaryTabs.height
+            Behavior on position {enabled:root.motionMode!==2;NumberAnimation {duration:root.lite?85:130;easing.type:Easing.BezierSpline;easing.bezierCurve:[.2,.8,.2,1,1,1]}}
+            Rectangle {anchors.fill:parent;color:root.yellow;opacity:.105}
+            Rectangle {width:parent.width;height:3;anchors.bottom:parent.bottom;color:root.yellow}
         }
         Rectangle {
                 id:searchBox;y:18;anchors.right:windowTools.left;anchors.rightMargin:8
@@ -306,11 +329,10 @@ Window {
             }
         Row {
             id:windowTools;anchors.right:parent.right;anchors.rightMargin:8;y:18;spacing:6
-            Command {symbol:"theme";title:root.width<1100?"":catalog.dark?"浅色":"深色";hint:"切换主题";flat:true;onClicked:catalog.dark=!catalog.dark}
-            Command {visible:(catalog.profile.groups||[]).length>0||root.showDrives;symbol:"source";title:root.width<1100?"":root.showDrives?"网盘":"群聊";hint:root.resourceTitle;flat:true;onClicked:panels.open(2)}
-            Command {symbol:"settings";title:"设置";flat:true;onClicked:panels.open(1)}
-            Rectangle {height:22;width:1;y:8;color:root.line}
-            WindowButtons {}
+            Command {symbol:"theme";title:root.width<1200?"":catalog.dark?"浅色":"深色";hint:"切换主题";flat:true;onClicked:catalog.dark=!catalog.dark}
+            Command {visible:(catalog.profile.groups||[]).length>0||root.showDrives;symbol:"source";title:root.width<1200?"":root.showDrives?"网盘":"群聊";hint:root.resourceTitle;flat:true;onClicked:panels.open(2)}
+            Command {symbol:"settings";title:root.width<1000?"":"设置";hint:"设置";flat:true;onClicked:panels.open(1)}
+            WindowButtons {id:viewerButtons}
         }
         Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.line}
     }
@@ -397,8 +419,8 @@ Window {
             id:content;x:side.width+24;width:parent.width-x;height:parent.height
             Row {
                 id:heading;visible:!picker.picking;spacing:12;height:40
-                transform:Arrival {id:headingTransition;lightweight:true;epoch:root.tab*10+root.mode}
-                opacity:root.lite?1:0.65+headingTransition.progress*.35
+                transform:Arrival {id:headingTransition;pageEntry:true;lightweight:true;epoch:root.tab*10+root.mode}
+                opacity:root.lite?1:headingTransition.progress
                 Rectangle {width:6;height:23;y:9;rotation:10;color:root.yellow}
                 Label {text:root.pages[root.tab];font.pixelSize:24;font.bold:true;height:40}
                 Label {text:catalog.total.toLocaleString(Qt.locale("en_US"),'f',0);color:root.dim;font.bold:true;height:40}
@@ -453,6 +475,7 @@ Window {
                 delegate: LibraryTile {
                     required property int index
                     row:index;width:grid.cellWidth;height:grid.cellHeight
+                    inView:!root.scrolling&&y+height>grid.contentY&&y<grid.contentY+grid.height
                 }
             }
             Flickable {
@@ -491,6 +514,7 @@ Window {
                 Repeater {
                     id:flowTiles;model:flow.visible?flow.capacity:0
                     delegate:LibraryTile {
+                        inView:!root.scrolling&&y+height>flow.contentY&&y<flow.contentY+flow.height
                         required property int index
                         row:flow.first+(index-flow.first%flow.capacity+flow.capacity)%flow.capacity
                         property rect frame:flow.generation>=0?catalog.rectAt(row):Qt.rect(0,0,0,0)
@@ -542,23 +566,51 @@ Window {
         }
     }
     Timer {
-        id:hoverCard;interval:520;property var tile:null
+        id:hoverCard;interval:180;property var tile:null
+        property string key:""
         onTriggered:{
-            if(!tile||!tile.visible||root.lite||wheelMotion.running||grid.moving||flow.moving||root.opened>=0||panels.opened||sorter.expanded||quick.active)return
+            if(!tile||!tile.visible||picker.picking||reader.visible||shareWindow.active||root.lite||wheelMotion.running||grid.moving||flow.moving||root.opened>=0||panels.opened||sorter.expanded||quick.active)return
             let d=catalog.get(tile.row)
-            if(!d.name)return
-            let p=tile.mapToItem(root.contentItem,tile.width-12,0)
-            peek.x=p.x+peek.width<root.width?p.x:Math.max(8,p.x-tile.width-peek.width+12)
-            peek.y=Math.min(root.height-220,Math.max(8,p.y))
-            peek.dataItem=d;peek.active=true
+            if(!d.name||d.id!==key)return
+            // The backup field is the local cover, even when online images are preferred.
+            const start=tile.mapToItem(root.contentItem,0,0)
+            const end=start.x+(tile.cover?tile.width-12:tile.compact?96:176)
+            const right=root.width-end-10, left=start.x-12
+            const after=right>=left
+            const size=tile.sample.sourceSize
+            peek.aspect=size.width&&size.height?size.height/size.width:9/16
+            peek.room=Math.max(316,Math.floor(Math.max(left,right)))
+            peek.rejected=""
+            peek.dataItem=d
+            peek.x=Math.round(Math.max(8,Math.min(root.width-peek.width-8,after?end:start.x-peek.width-4)))
+            peek.y=Math.round(Math.min(root.height-peek.height-12,Math.max(8,start.y)))
+            peek.active=true
         }
     }
     Loader {
-        id:peek;active:false;width:316;height:204;property var dataItem:({})
+        id:peek;active:false;enabled:false;property var dataItem:({})
+        property string rejected:""
+        readonly property string cover:dataItem.backup!==rejected?(dataItem.backup||""):""
+        property real aspect:9/16
+        property int room:316
+        width:cover?Math.min(room,Math.round(Math.max(330,Math.min(520,(root.height-254)/aspect)))):316
+        readonly property int artHeight:cover?Math.min(root.height-236,Math.max(152,Math.round(width*aspect))):0
+        height:204+artHeight
+        transform:Arrival {id:previewIn;shown:peek.active;dialog:true}
+        opacity:previewIn.progress
         sourceComponent:Rectangle {
+            readonly property bool loaded:hoverArt.status===Image.Ready
             color:root.sheet;border.color:root.dim
             Rectangle {width:parent.width;height:3;color:root.yellow}
-            Column {x:14;y:15;width:parent.width-28;spacing:8
+            Image {
+                id:hoverArt
+                x:1;y:3;width:parent.width-2;height:peek.artHeight
+                onStatusChanged:if(status===Image.Error)peek.rejected=peek.cover
+                source:peek.cover;sourceSize:Qt.size(1040,1040);asynchronous:true;fillMode:Image.PreserveAspectFit
+                opacity:status===Image.Ready?1:0
+                Behavior on opacity {enabled:root.motionMode===0;NumberAnimation {duration:120;easing.type:Easing.OutQuad}}
+            }
+            Column {x:14;y:hoverArt.height+15;width:parent.width-28;spacing:8
                 Label {width:parent.width;font.bold:true;text:"#"+peek.dataItem.number+"   "+peek.dataItem.name;height:24}
                 Label {width:parent.width;text:peek.dataItem.source+"  /  "+peek.dataItem.platform;color:root.dim}
                 Label {width:parent.width;text:peek.dataItem.tags||"暂无标签";color:root.dim}
@@ -566,42 +618,87 @@ Window {
             }
         }
     }
-    function clearPreview(){hoverCard.stop();hoverCard.tile=null;peek.active=false}
+    readonly property bool scrolling:wheelMotion.running||grid.moving||flow.moving
+    onScrollingChanged:if(scrolling){burst.active=false;clearPreview()}
+    function clearPreview(){
+        if(!hoverCard||!peek)return
+        hoverCard.stop();hoverCard.tile=null;peek.active=false
+    }
     function trackTile(tile,inside){
-        if(picker.picking)return
+        if(!tile)return
         if(!inside){if(hoverCard.tile===tile)clearPreview();return}
-        if(root.lite||wheelMotion.running||grid.moving||flow.moving)return
-        clearPreview();hoverCard.tile=tile;hoverCard.restart()
+        if(picker.picking||root.lite||root.scrolling||quick.active||root.opened>=0||panels.opened||sorter.expanded||reader.visible)return
+        clearPreview()
+        hoverCard.tile=tile
+        hoverCard.key=tile.entry.id||""
+        hoverCard.interval=tile.cover?180:520
+        hoverCard.restart()
     }
     function quickMenu(row,point){
         stopWheel()
         clearPreview();quick.row=row;quick.game=catalog.tile(row)
-        quick.menuX=Math.min(point.x,root.width-168);quick.menuY=Math.min(point.y,root.height-166);quick.active=true
+        quick.menuX=point.x;quick.menuY=point.y;quick.active=true
+        quick.item.forceActiveFocus()
     }
     Loader {
-        id:quick;anchors.fill:parent;active:false
+        id:quick;anchors.fill:parent;active:false;focus:active
         property int row:0;property var game:({});property int menuX:0;property int menuY:0
         sourceComponent:Item {
+            id:menu
+            readonly property bool above:quick.menuY+list.height+8>height
+            readonly property bool animate:root.motionMode===0&&!root.lite
+            property real progress:1
+            readonly property alias bounds:clipper
+            readonly property bool firstFocused:detailsEntry.activeFocus
+            function move(step){
+                let i=-1
+                for(let k=0;k<list.children.length;k++)if(list.children[k].activeFocus)i=k
+                const n=list.children.length
+                list.children[i<0?(step>0?0:n-1):(i+n+step)%n].forceActiveFocus()
+            }
+            Keys.onUpPressed:move(-1)
+            Keys.onDownPressed:move(1)
+            Component.onCompleted:if(animate)expand.start()
+            onAnimateChanged:if(!animate){expand.stop();progress=1}
+            NumberAnimation {
+                id:expand;target:menu;property:"progress";from:0;to:1;duration:150
+                easing.type:Easing.BezierSpline;easing.bezierCurve:[0,0,.58,1,1,1]
+            }
             MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons;onClicked:quick.active=false;onWheel:wheel=>wheel.accepted=true}
-            Column {x:quick.menuX;y:quick.menuY
-                Action {width:158;text:"查看详情";onClicked:root.show(quick.row)}
-                Action {width:158;text:"复制编号  #"+quick.game.number;onClicked:{root.copy(quick.game.number);quick.active=false}}
-                Action {width:158;text:"复制名称";onClicked:{root.copy(quick.game.name);quick.active=false}}
-                Action {width:158;text:quick.game.favorite?"取消收藏":"加入收藏";onClicked:{root.favorite(quick.row);quick.active=false}}
+            Item {
+                id:clipper;width:200;height:Math.round(list.height*menu.progress)
+                x:Math.max(8,Math.min(quick.menuX,parent.width-width-8))
+                y:Math.max(8,Math.min(quick.menuY,parent.height-8)-(menu.above?height:0))
+                clip:true;opacity:menu.progress
+                Column {
+                    id:list;width:parent.width;y:menu.above?parent.height-height:0
+                    component Entry:Command {
+                        width:list.width;height:42;selected:activeFocus
+                    }
+                    Entry {id:detailsEntry;symbol:"search";title:"查看详情";onClicked:{quick.active=false;root.show(quick.row)}}
+                    Entry {symbol:"copy";title:String(quick.game.number||"").length>9?"复制完整编号":"复制编号  #"+quick.game.number;onClicked:{root.copy(quick.game.number);quick.active=false}}
+                    Entry {symbol:"copy";title:"复制名称";onClicked:{root.copy(quick.game.name);quick.active=false}}
+                    Entry {id:quickStar;symbol:"star";title:quick.game.favorite?"取消收藏":"加入收藏";onClicked:{root.favorite(quick.row,quickStar);quick.active=false}}
+                }
             }
         }
     }
     Loader {
         id:details;anchors.fill:parent;active:false;visible:root.opened>=0
         sourceComponent: Rectangle {
-        id:detail;anchors.fill:parent;color:"#900e1115"
+        id:detail;anchors.fill:parent;color:Qt.rgba(.055,.067,.082,.565*appear.opacity)
+        readonly property alias favoriteButton:favoriteDetail
         readonly property alias shareButton:detailShare
-        function present(){
+        readonly property alias transition:appear
+        function closeDetail(){appear.leave()}
+        readonly property alias contentMotion:turn
+        function present(direction){
             description.cancelFlick();description.contentY=0
             forceActiveFocus()
-            appear.play()
+            turn.run(direction)
+            if(!direction||appear.leaving)appear.play()
         }
-        MouseArea {anchors.fill:parent;onClicked:root.dismiss()}
+        MouseArea {anchors.fill:parent;onClicked:appear.leave()}
         Rectangle {
             id:sheetBox
             width:Math.min(1170,parent.width-48);height:Math.min(718,parent.height-36)
@@ -619,15 +716,16 @@ Window {
                 Repeater {model:["#f352ff",root.yellow,"#00d9ff"]
                     Rectangle {required property var modelData;color:modelData;width:6;height:70}}
             }
-            transform:Arrival {id:appear;distance:7;durationMs:240}
-            opacity:0.72+appear.progress*.28
+            transform:Arrival {id:appear;dialog:true;shown:detail.visible;onDeparted:root.dismiss()}
+            enabled:!appear.leaving
+            opacity:appear.opacity
             Image {
                 x:43;y:sheetBox.dense?16:23;width:sheetBox.dense?156:192;height:width/4
                 source:"image://poster/wordmark-"+(catalog.dark?"dark":"light")
                 sourceSize.width:Math.round(width*Screen.devicePixelRatio)
                 fillMode:Image.PreserveAspectFit
             }
-            Command {symbol:"close";hint:"关闭详情";anchors.right:parent.right;anchors.rightMargin:14;y:12;width:44;height:44;extent:24;flat:true;onClicked:root.dismiss()}
+            Command {symbol:"close";hint:"关闭详情";anchors.right:parent.right;anchors.rightMargin:14;y:12;width:44;height:44;extent:24;flat:true;onClicked:appear.leave()}
             Row {
                 anchors.right:parent.right;anchors.rightMargin:76;y:sheetBox.dense?12:18;spacing:16
                 Label {height:code.height;text:"GAME  NO.";font.letterSpacing:1.3;font.bold:true;color:root.dim}
@@ -643,6 +741,8 @@ Window {
             Action {width:44;height:88;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"›";size:38;enabled:root.canNext;onClicked:root.show(root.opened+1)}
             Item {
                 id:spread
+                transform:ContentTurn {id:turn}
+                opacity:turn.alpha
                 x:60;y:sheetBox.dense?72:92;width:parent.width-120
                 height:(accessBar.visible?accessBar.y-15:bottomRule.y-15)-y
                 Rectangle {
@@ -725,15 +825,14 @@ Window {
             Rectangle {id:bottomRule;x:26;y:parent.height-84;width:parent.width-52;height:1;color:root.line}
             component DetailButton: Basic.AbstractButton {
                 id:button
+                readonly property alias mark:starIcon
                 required property string symbol
                 property bool primary:false
                 width:Math.floor((parent.width-4*parent.spacing)/5);height:48
                 hoverEnabled:true;focusPolicy:Qt.StrongFocus
                 HoverHandler {cursorShape:Qt.PointingHandCursor}
-                transform:Translate {
-                    y:button.down?2:button.hovered?-2:0
-                    Behavior on y {enabled:!root.lite&&catalog.motion!==2;NumberAnimation {duration:110;easing.type:Easing.OutCubic}}
-                }
+                readonly property bool over:hovered||visualFocus
+                readonly property bool animate:!root.lite&&root.motionMode!==2
                 background:Item {
                     Repeater {
                         model:3
@@ -749,7 +848,13 @@ Window {
                         Image {
                             anchors.right:parent.right;anchors.rightMargin:2;anchors.verticalCenter:parent.verticalCenter
                             width:132;height:44;sourceSize.width:264;sourceSize.height:88
-                            opacity:button.hovered?.28:.16
+                            opacity:button.down?.56:button.over?.38:.16
+                            Behavior on opacity {ControlEase {over:button.over;down:button.down}}
+                            transform:Scale {
+                                origin.x:132;origin.y:22
+                                xScale:!button.animate?1:button.down?1.11:button.over?1.065:1
+                                Behavior on xScale {ControlEase {over:button.over;down:button.down}}
+                            }
                             source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="132" height="44" viewBox="0 0 132 44"><g stroke="'+(button.primary?"#655f08":"#ffffff")+'" fill="none" stroke-width=".85"><path d="M6 1c14 9 9 21 20 27s16 4 23 15M17 1c15 13 4 20 25 25s11 13 26 16M32 1c5 16 5 15 19 21s8 15 28 21M42 1c4 19 19 9 26 26s19 10 26 16M57 1c7 12 18 3 20 23s16 7 28 18M67 1c23 4 17 15 22 22s18 4 23 17M85 1c11 4 7 12 15 18s17 6 19 15M98 1c3 10 24 11 28 23"/></g></svg>')
                         }
                     }
@@ -758,14 +863,20 @@ Window {
                     Label {anchors.centerIn:parent;text:button.text;font.bold:true;font.pixelSize:sheetBox.width<990?14:16
                         color:button.primary?"#202622":"#f2f2ec"}
                     Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:28;height:28;radius:14
+                        id:badge
+                        scale:!button.animate?1:button.down?.86:button.over?1.08:1
+                        opacity:button.down?.72:1
+                        Behavior on scale {ControlEase {over:button.over;down:button.down}}
+                        Behavior on opacity {ControlEase {over:button.over;down:button.down}}
                         color:button.primary?"#353b11":"#f2f2ec"
-                        Glyph {anchors.centerIn:parent;symbol:button.symbol;ink:button.primary?root.yellow:"#484b46";width:22;weight:3.2;solid:button.symbol==="star"}
+                        Glyph {visible:button.symbol!=="star";anchors.centerIn:parent;symbol:button.symbol;ink:button.primary?root.yellow:"#484b46";width:22;weight:3.2}
+                        FavoriteStar {id:starIcon;visible:button.symbol==="star";anchors.centerIn:parent;gameKey:root.game.id||"";ink:"#484b46";width:21;weight:2.5;solid:!!root.game.favorite}
                     }
                 }
             }
             Row {
                 x:26;width:parent.width-52;y:parent.height-66;spacing:12
-                DetailButton {symbol:"star";text:root.game.favorite?"已收藏":"收藏";onClicked:root.favorite(root.opened)}
+                DetailButton {id:favoriteDetail;symbol:"star";text:root.game.favorite?"已收藏":"收藏";onClicked:root.favorite(root.opened,mark)}
                 DetailButton {symbol:"copy";text:"复制名称";onClicked:root.copy(root.game.name)}
                 DetailButton {symbol:"search";text:"搜索作品";onClicked:catalog.search(root.game.name,root.engine)}
                 DetailButton {symbol:"share";text:"复制分享";onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
@@ -778,10 +889,54 @@ Window {
         id:zoom;anchors.fill:parent;active:visible;visible:false
         sourceComponent:Rectangle {
         id:zoomBody;anchors.fill:parent;color:"#e5111416"
+        opacity:largeIn.opacity
+        transform:Arrival {id:largeIn;shown:zoom.visible;distance:5;durationMs:150;epoch:1}
         property real factor:1
         property real dx:0
         property real dy:0
-        function resetImage(){factor=1;dx=0;dy=0}
+        property real goal:1
+        readonly property bool smooth:!root.lite&&root.motionMode===0
+        onSmoothChanged:if(!smooth&&magnify&&magnify.running)jump(goal,0,0)
+        function cancelZoom(){
+            magnify.stop()
+            goal=factor
+        }
+        function resetImage(){cancelZoom();factor=1;dx=0;dy=0;goal=1}
+        function zoomTo(value,center){
+            magnify.stop()
+            goal=Math.max(.3,Math.min(6,value))
+            if(!smooth){
+                if(center){dx=0;dy=0}
+                scaleAt(goal,0,0)
+                return
+            }
+            magnify.startScale=factor
+            magnify.startX=dx
+            magnify.startY=dy
+            magnify.center=center
+            magnify.start()
+        }
+        function jump(value,u,v){cancelZoom();scaleAt(value,u,v);goal=factor}
+        NumberAnimation {
+            id:magnify
+            property real startScale:1
+            property real startX:0
+            property real startY:0
+            property bool center:false
+            target:zoomBody;property:"progress"
+            duration:80;from:0;to:1;easing.type:Easing.OutCubic
+        }
+        property real progress:0
+        onProgressChanged:{
+            factor=magnify.startScale+(goal-magnify.startScale)*progress
+            const ratio=magnify.center?1-progress:factor/magnify.startScale
+            dx=magnify.startX*ratio;dy=magnify.startY*ratio;clampImage()
+        }
+        function wheelZoom(pixels,angle,u,v){
+            const delta=pixels||angle
+            if(!delta)return
+            jump(factor*Math.exp(.002*Math.max(-300,Math.min(300,delta))),u,v)
+        }
         function clampImage(){
             let mx=Math.max(0,(large.paintedWidth*factor-width)/2+32)
             let my=Math.max(0,(large.paintedHeight*factor-height)/2+32)
@@ -806,21 +961,21 @@ Window {
             property real x0
             property real y0
             property bool moved
-            onPressed:mouse=>{px=mouse.x;py=mouse.y;x0=zoomBody.dx;y0=zoomBody.dy;moved=false}
+            onPressed:mouse=>{zoomBody.cancelZoom();px=mouse.x;py=mouse.y;x0=zoomBody.dx;y0=zoomBody.dy;moved=false}
             onPositionChanged:mouse=>{
                 if(!pressed)return
                 moved=moved||Math.abs(mouse.x-px)+Math.abs(mouse.y-py)>5
                 if(moved){zoomBody.dx=x0+mouse.x-px;zoomBody.dy=y0+mouse.y-py;zoomBody.clampImage()}
             }
-            onWheel:event=>zoomBody.scaleAt(zoomBody.factor*(event.angleDelta.y>0?1.16:1/1.16),event.x-width/2,event.y-height/2)
+            onWheel:event=>zoomBody.wheelZoom(event.pixelDelta.y,event.angleDelta.y,event.x-width/2,event.y-height/2)
             onClicked:if(!moved)zoom.visible=false
         }
         Row {
             anchors.bottom:parent.bottom;anchors.bottomMargin:14;anchors.horizontalCenter:parent.horizontalCenter;spacing:5
-            Action {text:"−";onClicked:zoomBody.scaleAt(zoomBody.factor/1.25,0,0)}
-            Action {text:"适应窗口";onClicked:zoomBody.resetImage()}
-            Action {text:"原始比例";enabled:large.status===Image.Ready;onClicked:{zoomBody.resetImage();zoomBody.scaleAt(large.sourceSize.width/Math.max(1,large.paintedWidth),0,0)}}
-            Action {text:"＋";onClicked:zoomBody.scaleAt(zoomBody.factor*1.25,0,0)}
+            Action {text:"−";onClicked:zoomBody.zoomTo(zoomBody.goal/1.2,false)}
+            Action {text:"适应窗口";onClicked:zoomBody.zoomTo(1,true)}
+            Action {text:"原始比例";enabled:large.status===Image.Ready;onClicked:zoomBody.zoomTo(large.sourceSize.width/Math.max(1,large.paintedWidth),true)}
+            Action {text:"＋";onClicked:zoomBody.zoomTo(zoomBody.goal*1.2,false)}
         }
         Action {text:"‹";size:32;width:48;height:86;anchors.verticalCenter:parent.verticalCenter;enabled:root.multipleImages||root.canPrevious;onClicked:root.advance(-1)}
         Action {text:"›";size:32;width:48;height:86;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;enabled:root.multipleImages||root.canNext;onClicked:root.advance(1)}
@@ -834,11 +989,9 @@ Window {
         function open(i){active=true;if(item)item.open(i)}
         function close(){if(item)item.close()}
     }
-    Rectangle {
-        id:tip;z:30;transform:Arrival {shown:tip.visible;distance:12}
-        y:parent.height-65;visible:false;anchors.horizontalCenter:parent.horizontalCenter;width:280;height:40;color:root.yellow
-        Label {anchors.centerIn:parent;color:"#20241f";text:root.message;font.bold:true}
-        Timer {id:tipTime;interval:1200;onTriggered:tip.visible=false}
+    StatusTip {
+        id:tip;z:30;blocked:reader.visible||shareWindow.active
+        clearance:root.opened>=0?Math.max(92,Math.round((root.height-718)/2)+88):root.paged?66:24
     }
     ResizeFrame {host:root;z:reader.visible?10001:1000}
     function demoStep(i){
@@ -849,12 +1002,231 @@ Window {
         if(i===4){root.dismiss();root.lite=true;root.paged=true;root.changeMode(1);root.apply()}
     }
     Timer {
-        running:benchMode&&typeof designProbe!=="undefined";interval:410;repeat:true
+        running:benchMode&&typeof designProbe!=="undefined";interval:Qt.application.arguments.includes("--reopen-tour")?45:410;repeat:true
+        property int hoverWaits:0
+        property int sectionIndex:0
         property int step:0
         function shot(n){if(!designProbe.shot(root,n))Qt.exit(118)}
         onTriggered:{
+            if(Qt.application.arguments.includes("--return-tour")){
+                if(step===0){shot(33);root.width=root.minimumWidth}
+                if(step===1){
+                    shot(34)
+                    const button=(reader.visible?importButtons:viewerButtons).exitRole
+                    if(!button.visible||!button.enabled||(!reader.visible&&searchBox.width<125)){Qt.exit(155);return}
+                    designProbe.send(button)
+                }
+                if(step>1)Qt.exit(156)
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--menu-tour")){
+                if(step===0)root.quickMenu(0,Qt.point(root.width-2,root.height-4))
+                if(step===1){
+                    const menu=quick.item, box=menu.bounds
+                    if(!menu.above||menu.progress!==1||box.y<0||box.x+box.width>root.width||box.y+box.height>root.height){Qt.exit(243);return}
+                    menu.move(-1);menu.move(1)
+                    if(!menu.firstFocused){Qt.exit(246);return}
+                }
+                if(step===2){
+                    if(!designProbe.shot(root,69)){Qt.exit(246);return}
+                    quick.active=false
+                    catalog.motion=2
+                    root.quickMenu(0,Qt.point(1,1))
+                    if(quick.item.above||quick.item.progress!==1||quick.item.bounds.x<0){Qt.exit(244);return}
+                    root.show(0)
+                    if(quick.active||root.opened!==0){Qt.exit(245);return}
+                    console.log("PASS menu corners, keyboard focus, motion off and detail handoff");Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--hover-tour")){
+                const t=grid.itemAtIndex(0)
+                if(step===0){root.changeMode(1)}
+                if(step===1){
+                    designProbe.hover(t,288,24)
+                    designProbe.hover(t,48,24)
+                }
+                if(step===3){
+                    if(!peek.active&&hoverCard.running&&hoverWaits++<2)return
+                    if(!peek.active||peek.x<t.mapToItem(root.contentItem,160,0).x){
+                        console.log("hover mismatch",peek.active,peek.x,t.x,hoverCard.running,hoverCard.key,root.scrolling,t.entry.id)
+                        Qt.exit(253);return
+                    }
+                    designProbe.hover(t,288,24)
+                }
+                if(step===4){if(peek.active){Qt.exit(254);return};designProbe.hover(t,48,24)}
+                if(step===5)designProbe.hover(t,t.width-36,22)
+                if(step===7){
+                    if(peek.active||hoverCard.running){Qt.exit(255);return}
+                    root.changeMode(2)
+                }
+                if(step===8)designProbe.hover(t,35,20)
+                if(step===10){
+                    if(!peek.active&&hoverCard.running&&hoverWaits++<3)return
+                    if(!peek.active){console.log("missing compact preview",hoverCard.key);Qt.exit(142);return}
+                    designProbe.hover(t,155,20)
+                }
+                if(step===11){
+                    if(peek.active||hoverCard.running){Qt.exit(143);return}
+                    console.log("PASS list cover and compact number hover, title and favorite exclusion");Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--preview-tour")){
+                if(step===0){root.changeMode(0);root.trackTile(grid.itemAtIndex(0),true)}
+                if(step===2){
+                    if(!peek.active||!peek.item.loaded||peek.y+peek.height>root.height||peek.x+peek.width>root.width){Qt.exit(239);return}
+                    shot(99)
+                    root.width=930;root.height=630
+                }
+                if(step===3){
+                    grid.forceLayout()
+                    grid.positionViewAtIndex(grid.count-1,GridView.End)
+                }
+                if(step===4){
+                    const last=grid.itemAtIndex(grid.count-1)
+                    if(!last){console.log("missing last tile",grid.count,grid.contentY);Qt.exit(242);return}
+                    root.trackTile(last,true)
+                }
+                if(step===6){
+                    if(!peek.active||!peek.item.loaded||peek.x<0||peek.y<0||peek.y+peek.height>root.height||peek.x+peek.width>root.width){Qt.exit(241);return}
+                    if(!designProbe.shot(root,95)){Qt.exit(118);return}
+                    root.show(0)
+                    if(peek.active){Qt.exit(240);return}
+                    console.log("PASS local hover image, bounds and detail handoff")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--zoom-tour")){
+                if(step===0){root.show(0);zoom.visible=true}
+                const image=zoom.item
+                if(step===1){
+                    image.zoomTo(1.2,false)
+                    image.zoomTo(image.goal*1.2,false)
+                }
+                if(step===2){
+                    if(Math.abs(image.factor-1.44)>.001){Qt.exit(235);return}
+                    image.wheelZoom(8,120,24,12)
+                    image.wheelZoom(-8,-120,24,12)
+                    if(Math.abs(image.factor-1.44)>.001||Math.abs(image.dx)>.01){Qt.exit(236);return}
+                    image.zoomTo(2,false)
+                    image.wheelZoom(0,-120,0,0)
+                }
+                if(step===3){
+                    if(Math.abs(image.factor-1.44*Math.exp(-.24))>.001){Qt.exit(237);return}
+                    catalog.motion=2;image.zoomTo(1,true)
+                    if(image.factor!==1||image.dx||image.dy){Qt.exit(238);return}
+                    console.log("PASS zoom steps, pointer anchor, pixel deltas, interrupted zoom and motion off");Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--notice-tour")){
+                if(step===0)root.notify("已应用分享的筛选条件")
+                if(step===1){
+                    if(!tip.visible||tip.opacity<.99){Qt.exit(232);return}
+                    root.notify("已应用分享的筛选条件")
+                    shot(98)
+                }
+                if(step===7){
+                    if(tip.visible){Qt.exit(233);return}
+                    catalog.motion=2
+                    root.notify("已更新目录")
+                    if(tip.opacity!==1){Qt.exit(234);return}
+                    console.log("PASS toast lifespan, deduplication and motion off")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--turn-tour")){
+                if(step===0)root.show(0)
+                if(step===1||step===2){
+                    root.show(step===1?1:0)
+                    const pane=details.item
+                    if(pane.transition.opacity!==1||pane.contentMotion.x*(step===1?1:-1)<=0){Qt.exit(226);return}
+                }
+                if(step===3){
+                    catalog.motion=2
+                    root.show(1)
+                    if(details.item.contentMotion.x!==0||details.item.contentMotion.alpha!==1){Qt.exit(227);return}
+                    console.log("PASS stable detail frame, next, previous and motion off")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--reopen-tour")){
+                if(step===0)root.show(0)
+                if(step===1)details.item.closeDetail()
+                if(step===2){
+                    const anim=details.item.transition
+                    if(!anim.leaving){Qt.exit(220);return}
+                    const oldX=anim.x, oldOpacity=anim.opacity
+                    root.show(1)
+                    if(anim.leaving||Math.abs(anim.x-oldX)>.01||Math.abs(anim.opacity-oldOpacity)>.01){Qt.exit(221);return}
+                }
+                if(step===9){
+                    if(root.opened!==1||details.item.transition.opacity!==1){Qt.exit(222);return}
+                    details.item.closeDetail()
+                }
+                if(step===14){
+                    if(root.opened!==-1){Qt.exit(223);return}
+                    console.log("PASS interrupted close, same-frame continuity and final dismissal")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--title-tour")){
+                if(step===0)root.changeMode(0)
+                const tile=grid.itemAtIndex(0)
+                if(step===2){
+                    if(!tile||tile.titleOffset<=0){console.log("missing title movement");Qt.exit(223);return}
+                    shot(96)
+                    root.show(0)
+                }
+                if(step===3){
+                    if(tile.titleOffset!==0){Qt.exit(224);return}
+                    root.opened=-1
+                    catalog.motion=1
+                }
+                if(step===5){
+                    if(tile.titleOffset!==0){Qt.exit(225);return}
+                    console.log("PASS long title, dialog suppression and reduced motion")
+                    Qt.quit()
+                }
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--motion-tour")){
+                if(step===0){
+                    if(root.lite||root.motionMode!==0){console.log("unexpected defaults",root.lite,root.motionMode);Qt.exit(215);return}
+                    root.show(0)
+                }
+                if(step===1)designProbe.send(details.item.favoriteButton,0)
+                if(step===2){
+                    if(!root.game.favorite||!burst.active||!burst.item){Qt.exit(216);return}
+                    shot(93)
+                }
+                if(step===7){
+                    if(burst.active){Qt.exit(217);return}
+                    designProbe.send(details.item.favoriteButton,0)
+                    if(root.game.favorite||burst.active){Qt.exit(218);return}
+                    catalog.motion=2
+                    designProbe.send(details.item.favoriteButton,0)
+                    if(!root.game.favorite||burst.active){Qt.exit(219);return}
+                    console.log("PASS standard defaults, favorite burst, cleanup, deselection and motion off")
+                    Qt.quit()
+                }
+                ++step;return
+            }
             if(searchBox.x<primaryTabs.x+primaryTabs.width||searchBox.width<125){console.log("header collision",root.width,searchBox.x,searchBox.width);Qt.exit(124);return}
             if(step===0){shot(40);root.lite=false;catalog.motion=0;panels.open(1)}
+            if(step===1&&Qt.application.arguments.includes("--settings-tour")){
+                const nav=panels.item?.navigation
+                if(!nav||!nav.visible||nav.current!==sectionIndex){Qt.exit(214);return}
+                shot(80+sectionIndex)
+                if(++sectionIndex===nav.count){console.log("PASS browsing settings categories");Qt.quit();return}
+                designProbe.send(nav.itemAt(sectionIndex),0)
+                return
+            }
             if(step===1){if(!panels.opened){Qt.exit(119);return};shot(10);panels.close();root.show(0)}
             if(step===2){if(root.opened!==0){Qt.exit(120);return};shot(11);root.advance(1)}
             if(step===3){if(root.opened!==1){Qt.exit(121);return};root.dismiss();catalog.dark=true;root.width=960;root.height=650;panels.open(2)}
@@ -959,7 +1331,7 @@ Window {
     Timer {
         running:benchMode && !root.wheelTest && typeof pointerProbe!=="undefined";repeat:true;interval:180
         property int step:0
-        property var choices:[8,7,3,4,1,2,5,6,9,0,8,7,0]
+        property var choices:[7,8,3,4,1,2,5,6,9,0,7,8,0]
         property string before:""
         onTriggered:{
             let n=Math.floor(step/3),i=choices[n]
@@ -974,7 +1346,7 @@ Window {
             }else{
                 let first=root.mode===3?flowTiles.itemAt(0):grid.itemAtIndex(0),id=catalog.get(0).id
                 console.log("mouse sort",i,root.order,before,id,catalog.get(0).number,first?first.entry.id:"none")
-                if(sorter.expanded||root.order!==i||!first||first.entry.id!==id||catalog.page!==0||(i===8&&before===id)){Qt.exit(83);return}
+                if(sorter.expanded||root.order!==i||!first||first.entry.id!==id||catalog.page!==0||((i===8||n===0)&&catalog.count>1&&before===id)){Qt.exit(83);return}
                 if(n===4){root.width=930;root.height=630;catalog.dark=true;root.changeMode(1)}
                 if(n===7){root.paged=true;root.apply();root.changeMode(2)}
                 if(n===9){root.changeMode(3);root.turnPage(1)}

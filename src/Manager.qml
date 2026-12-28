@@ -8,7 +8,7 @@ Window {
     minimumWidth:880;minimumHeight:600
     flags:Qt.Window|Qt.FramelessWindowHint
     property bool dark:catalog.read("dark",false)
-    property bool lite:catalog.read("lite",true)
+    property bool lite:catalog.read("lite",false)
     readonly property color yellow:"#ffef01"
     readonly property color sheet:dark?"#24272a":"#f4f5f1"
     readonly property color ink:dark?"#f2f3ed":"#20241f"
@@ -22,6 +22,8 @@ Window {
     property real wheelTarget:0
     NumberAnimation {id:coast;property:"contentY";easing.type:Easing.OutCubic}
     function stopWheel(){coast.stop();wheelView=null}
+    property bool alertsReady:false
+    Timer {interval:800;running:catalog.ready&&!root.alertsReady;onTriggered:root.alertsReady=true}
     property bool currentNotice:false
     onPageChanged:{currentNotice=false;stopWheel();if(page!==2&&queueFind)queueFind.clear()}
     onBatchSizeChanged:if(batchSize<2&&queueFind)queueFind.clear()
@@ -46,7 +48,7 @@ Window {
         coast.duration=Math.round(Math.min(240,(lite?128:165)+Math.abs(dest-current)*.12))
         coast.start();return true
     }
-    Loader {active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
+    Loader {id:shareWindow;active:(!!poster && poster.opened);anchors.fill:parent;z:9900;source:active?(poster.batch?"BatchPoster.qml":"Share.qml"):"";focus:active}
     Timer {
         running:qaMode&&Qt.application.arguments.includes("--test-share")
         interval:200;repeat:true;property int ticks:0
@@ -175,7 +177,7 @@ Window {
         jump.text=Qt.binding(()=>String(catalog.pageNo+1));grid.forceActiveFocus()
     }
     function choosePage(action){if(limit)catalog.select(action);else catalog.select(action,grid.begin,grid.end)}
-    property int motionMode:catalog.read("motion",1)
+    property int motionMode:catalog.read("motion",0)
     property bool showInfo:catalog.read("inspector",false)
     property bool pinned:false
     property var inspectData:({})
@@ -190,6 +192,8 @@ Window {
     property bool recommend:false
     property bool allowDuplicates:false
     property bool closing:false
+    property bool returningHome:false
+    readonly property int homeTarget:-2
     property int targetPage:0
     property var batchList:[]
     property int batchSize:0
@@ -443,7 +447,7 @@ Window {
         if(page===2&&expandedRow>=0)expandRow(-1)
         tools.contentY=0
         if(i===1){returnPage=page===3?3:0;editor.start(null)}
-        if(i===5&&page!==5){taxonomyEdited=false;fillSettings()}
+        if(i===5&&page!==5){taxonomyEdited=false;fillSettings();settingsNav.reset()}
         if(i===2&&!recoveryChecked){
             if(loadBatch()){page=i;expandRow(0);return}
         }
@@ -456,7 +460,8 @@ Window {
     property bool taxonomyEdited:false
     function scrollSettings(section){
         tools.cancelFlick()
-        tools.contentY=Math.max(0,Math.min(section.y,tools.contentHeight-tools.height))
+        const index=[appearance,coverOptions,libraryPanel,drivesPanel,apiPanel,directoryPanel,tagsPanel].indexOf(section)
+        if(index>=0)settingsNav.select(index)
     }
     function closeSettingsPickers(){
         for(let p of [runtimeChoice,motionChoice,coverChoice,qualityChoice])if(p.expanded){p.dismiss();return true}
@@ -496,13 +501,20 @@ Window {
         batch.text=text;readBatch()
     }
     onClosing:function(event){
-        if(catalog.busy&&catalog.ready){event.accepted=false;return}
-        if(page===1&&editor.touched&&!closing&&editor.uid){targetPage=-1;pop=6;event.accepted=false;return}
+        if(catalog.busy&&catalog.ready){returningHome=false;event.accepted=false;return}
+        if(page===1&&editor.touched&&!closing&&editor.uid){
+            targetPage=returningHome?homeTarget:-1
+            returningHome=false
+            pop=6;event.accepted=false;return
+        }
         editor.store();saveBatch()
     }
     Connections {
         target:catalog
-        function onState(){root.currentNotice=true}
+        function onState(){
+            root.currentNotice=true
+            if(root.alertsReady&&!catalog.busy&&catalog.ready&&catalog.status)feedback.show(catalog.status)
+        }
         function onSelection(){root.selectionEpoch++}
         function onLoaded(){
             if(root.batchSize){
@@ -560,7 +572,7 @@ Window {
     Shortcut {sequence:"F2";enabled:!(!!poster && poster.opened)&&!pop&&!page&&catalog.selected===1;onActivated:root.editorSelected()}
     Shortcut {sequence:"Delete";enabled:!(!!poster && poster.opened)&&!pop&&!page&&catalog.selected>0&&!search.activeFocus&&!jump.activeFocus;onActivated:root.pop=5}
     Shortcut {sequence:"Ctrl+S";enabled:!(!!poster && poster.opened)&&page===1&&editor.showActions&&!pop&&!catalog.busy;onActivated:editor.save(false)}
-    Shortcut {sequence:"Escape";onActivated:{if((!!poster && poster.opened)){poster.close();return}if(page===2&&!pop&&queueFind.activeFocus){queueFind.clear();batchView.forceActiveFocus();return}if(adminSort.expanded)adminSort.dismiss();else if(page===5&&closeSettingsPickers())return;else if(page===1&&editor.closePicker())return;else if(page===2&&rowEditor&&!pop){if(!rowEditor.closePicker())expandRow(-1);return}else if(pop)dismissDialog();else if(page===1)leaveEditor();else if(page)navigate(0);else catalog.select(0)}}
+    Shortcut {sequence:"Escape";onActivated:{if((!!poster && poster.opened)){shareWindow.item?.dismiss();return}if(page===2&&!pop&&queueFind.activeFocus){queueFind.clear();batchView.forceActiveFocus();return}if(adminSort.expanded)adminSort.dismiss();else if(page===5&&closeSettingsPickers())return;else if(page===1&&editor.closePicker())return;else if(page===2&&rowEditor&&!pop){if(!rowEditor.closePicker())expandRow(-1);return}else if(pop){if(pop!==21)popIn.leave()}else if(page===1)leaveEditor();else if(page)navigate(0);else catalog.select(0)}}
     Image {anchors.fill:parent;source:"qrc:/terrain.svg";asynchronous:true;fillMode:Image.PreserveAspectCrop;opacity:root.dark?.14:.19}
     Rectangle {
         width:parent.width;height:56;color:root.sheet;z:root.pop===21?3:0
@@ -575,6 +587,11 @@ Window {
             Label {text:"管理端   /   V5.0.0";color:root.dim;height:34}
         }
         Row {anchors.right:parent.right;anchors.rightMargin:8;y:5;spacing:4
+            Command {
+                id:leaveManager;stacked:true;height:49;symbol:"leave";title:"退出管理端";flat:true
+                hint:"退出管理端，返回首页";enabled:catalog.ready&&!catalog.busy
+                onClicked:{root.returningHome=true;root.close()}
+            }
             Command {stacked:true;height:49;symbol:"guide";title:"新手教程";flat:true;onClicked:root.navigate(6)}
             Command {stacked:true;height:49;symbol:"theme";title:root.dark?"浅色":"深色";flat:true;onClicked:{root.dark=!root.dark;catalog.remember("dark",root.dark)}}
             Command {stacked:true;height:49;symbol:"preview";title:"预览观众端";flat:true;onClicked:catalog.openViewer()}
@@ -582,7 +599,7 @@ Window {
             Rectangle {y:8;height:22;width:1;color:root.line}
             Command {y:6;symbol:"minimize";hint:"最小化";flat:true;onClicked:root.showMinimized()}
             Command {y:6;symbol:root.visibility===Window.Maximized?"restore":"maximize";hint:"最大化或还原";flat:true;onClicked:root.wide()}
-            Command {y:6;symbol:"close";enabled:root.pop!==21;hint:"关闭";flat:true;danger:true;onClicked:root.close()}
+            Command {y:6;symbol:"close";enabled:root.pop!==21;hint:"退出猫猫游戏库";flat:true;danger:true;onClicked:root.close()}
         }
     }
     Item {
@@ -597,19 +614,21 @@ Window {
                     Rectangle {visible:!root.folded;x:90;y:14;width:parent.width-126;height:1;color:root.line}
                     Action {width:26;height:26;anchors.right:parent.right;text:root.folded?"›":"‹";visible:root.width>=980;onClicked:{root.foldChoice=!root.foldChoice;catalog.remember("folded",root.foldChoice)}}
                 }
-                Repeater {model:root.nav
+                Repeater {id:navItems;model:root.nav
                     Column {
                         required property string modelData;required property int index
                         id:navEntry;width:side.width;spacing:6
+                        readonly property alias tab:sectionTab
                         Item {width:parent.width;height:root.height<760?18:31;visible:navEntry.index===3&&!root.folded
                             Label {x:16;height:parent.height;text:"维护工具";font.bold:true;font.pixelSize:12;font.letterSpacing:2;color:root.dim}
                             Rectangle {x:90;anchors.verticalCenter:parent.verticalCenter;width:parent.width-90;height:1;color:root.line}
                         }
-                        Command {
+                        ManagerTab {
+                            id:sectionTab
                             selected:navEntry.index===root.page
                             width:side.width;height:root.height<760?50:66
                             symbol:["library","newgame","add","ai","health","settings","guide"][navEntry.index]
-                            title:root.folded?"":navEntry.modelData;hint:navEntry.modelData;stacked:!root.folded
+                            text:navEntry.modelData;folded:root.folded
                             onClicked:root.navigate(navEntry.index)
                         }
                     }
@@ -624,8 +643,8 @@ Window {
         Item {
             id:main;x:side.width+19;width:parent.width-x;height:parent.height;enabled:catalog.ready&&!catalog.busy
             Row {height:40;spacing:10
-                transform:Arrival {id:titleIn;lightweight:true;epoch:root.page;durationMs:200}
-                opacity:.6+titleIn.progress*.4
+                transform:Arrival {id:titleIn;lightweight:true;epoch:root.page;pageEntry:true}
+                opacity:root.lite?1:titleIn.progress
                 Rectangle {width:6;height:23;rotation:10;y:9;color:root.yellow}
                 Label {text:root.page===1&&editor.uid?"编辑游戏":!root.page&&root.section>=6?["重名作品","缺玩法","缺简介","有官网","有评分"][root.section-6]:root.nav[root.page];font.pixelSize:24;font.bold:true;height:40}
                 Label {visible:!root.page||root.page===3;text:catalog.matches+" / "+catalog.total+" 部";height:40;color:root.dim}
@@ -641,8 +660,13 @@ Window {
                 Command {symbol:"save";stacked:true;title:root.batchList.length&&root.batchList[0].reason?"重试入库":"确认入库";selected:true;enabled:root.batchSize>0;onClicked:root.submitBatch()}
             }
             Command {visible:root.page===3;anchors.right:parent.right;stacked:true;symbol:"ai";title:"开始批量补全";selected:true;onClicked:root.openAi(1)}
+            UnsavedRibbon {
+                id:dirtyNotice;anchors.horizontalCenter:parent.horizontalCenter
+                width:Math.min(520,parent.width-350)
+                dirty:root.page===1&&!!editor.uid&&editor.touched
+            }
             Row {visible:root.page===1;anchors.right:parent.right;spacing:10
-                Label {height:38;text:editor.uid?(editor.touched?"有未保存的修改":"内部 ID  "+editor.uid):"草稿自动保存在本机";color:root.dim;font.pixelSize:13}
+                Label {height:38;text:editor.uid?"内部 ID  "+editor.uid:"草稿自动保存在本机";color:root.dim;font.pixelSize:13}
                 Command {symbol:"close";hint:"关闭编辑";onClicked:root.leaveEditor()}
             }
             Row {visible:root.page===0;anchors.right:parent.right;spacing:8
@@ -651,6 +675,7 @@ Window {
                 Command {stacked:true;symbol:"plus";title:"新增游戏";selected:true;onClicked:root.navigate(1)}
             }
             Item {
+                transform:Arrival {id:libraryIn;shown:library.visible;epoch:root.page;pageEntry:true}
                 id:library;visible:root.page===0||root.page===3;y:66;width:parent.width;height:parent.height-y
                 Row {spacing:5
                     Group {options:["全部","有封面","缺封面","AI 待审","低清","推荐"];current:root.section;unit:library.width<900?63:76
@@ -687,14 +712,17 @@ Window {
                         width:grid.cellWidth;height:grid.cellHeight
                         Rectangle {
                             id:card;width:parent.width-12;height:parent.height-9;color:root.sheet
+                            readonly property bool raised:hot.hovered&&!grid.moving&&!coast.running&&!root.pop
+                            y:raised&&!root.lite&&root.motionMode===0?-1:0
+                            Behavior on y {enabled:!grid.moving&&!coast.running;ControlEase {}}
                             border.color:cell.marked?root.ink:hot.hovered?root.dim:root.line;border.width:cell.marked?2:1
-                            HoverHandler {id:hot;cursorShape:Qt.PointingHandCursor}
+                            HoverHandler {id:hot;parent:cell;cursorShape:Qt.PointingHandCursor}
                             MouseArea {anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;onClicked:mouse=>{root.inspect(cell.index);if(mouse.button===Qt.RightButton)root.review(catalog.get(cell.index));else catalog.toggle(cell.index)};onDoubleClicked:mouse=>{if(mouse.button===Qt.LeftButton)root.edit(cell.index)}}
                             Rectangle {
                                 id:art;x:2;y:2;clip:true;visible:root.mode!==2;color:root.hover;width:grid.gallery?card.width-4:visible?156:0;height:grid.gallery?card.height-97:card.height-4
                                 Label {visible:!cell.thumb||picture.status===Image.Error;text:cell.gameId;color:root.dim;anchors.centerIn:parent;font.pixelSize:19;font.bold:true}
                                 Image {id:picture;anchors.fill:parent;source:root.mode===2?"":cell.thumb;cache:true;asynchronous:true;sourceSize.width:root.mode===1?156:root.lite?208:340;smooth:!root.lite||!grid.moving;fillMode:Image.PreserveAspectCrop}
-                                Rectangle {height:3;width:parent.width;anchors.bottom:parent.bottom;color:["#58dbe7","#ffef01","#ef82c1","#8996f7"][cell.tone]}
+                                CoverLight {active:card.raised;color:["#58dbe7","#ffef01","#ef82c1","#8996f7"][cell.tone]}
                             }
                             Rectangle {x:8;y:8;width:70;height:29;color:cell.marked?root.yellow:"#e1202428"
                                 Label {anchors.centerIn:parent;color:cell.marked?"#1b1b1b":"white";text:"#"+cell.serial;font.bold:true}
@@ -702,7 +730,7 @@ Window {
                             Column {
                                 x:grid.gallery?11:root.mode===1?172:92;y:grid.gallery?art.height+9:root.mode===1?11:11;spacing:5
                                 width:card.width-x-(grid.gallery?8:(root.page===3?257:129))
-                                GameTitle {original:cell.caption;width:parent.width;font.bold:true;font.pixelSize:15;height:22}
+                                TrackTitle {inView:!grid.moving&&!coast.running&&!root.pop&&cell.y+cell.height>grid.contentY&&cell.y<grid.contentY+grid.height;original:cell.caption;width:parent.width;font.bold:true;font.pixelSize:15;height:22}
                                 Label {visible:root.mode!==2;width:parent.width;height:19;color:root.dim;font.pixelSize:12;text:cell.sourceLine}
                                 Label {visible:root.mode!==2;width:parent.width;height:19;font.pixelSize:12;color:root.dim;text:cell.tagLine}
                             }
@@ -770,6 +798,8 @@ Window {
             }
             Editor {id:editor;y:50;width:parent.width;height:parent.height-y;visible:root.page===1}
             Item {
+                transform:Arrival {id:batchIn;shown:batchPanel.visible;pageEntry:true;sequence:1}
+                opacity:batchIn.progress
                 id:batchPanel;y:72;width:parent.width;height:parent.height-y;visible:root.page===2
                 readonly property int railWidth:Math.min(330,Math.max(200,Math.floor(width*.257)))
                 Rectangle {
@@ -925,13 +955,29 @@ Window {
                     }
                 }
             }
+            SettingsNav {
+                id:settingsNav;visible:root.page===5;y:46;width:parent.width-16
+                sections:[["界面外观","theme","主题 浅色 深色 低配 运行模式 动画 性能"],
+                          ["封面画质","cover","卡片包 图片 导出 在线 本地 省流 精简"],
+                          ["游戏库资料","library","名称 图标 简介 公告 声明 18 年龄 交流群 QQ 二维码 分享"],
+                          ["网盘下载","cloud","地址 链接 下载 解压码 夸克 百度 UC MEGA 蓝奏"],
+                          ["AI 接口","ai","模型 密钥 API Key DeepSeek 翻译 智能补全"],
+                          ["数据位置","source","备份 路径 目录 本地 文件夹"],
+                          ["分类词库","tag","标签 玩法 画面 题材 特性"],
+                          ["使用声明","guide","关于 软件 许可"]]
+                onPicked:n=>{
+                    root.stopWheel();root.closeSettingsPickers()
+                    tools.cancelFlick();tools.contentY=0
+                }
+            }
             Flickable {
-                id:tools;pixelAligned:true;visible:root.page>=4;y:50;width:parent.width;height:parent.height-y;clip:true
+                id:tools;pixelAligned:true;visible:root.page>=4;y:root.page===5?settingsNav.y+settingsNav.height+5:50;width:parent.width;height:parent.height-y;clip:true
                 contentHeight:settingsBody.height+12;boundsBehavior:Flickable.StopAtBounds
                 Basic.ScrollBar.vertical:Rail {}
                 Column {
                     id:settingsBody;width:parent.width-16;spacing:12
-                    transform:Arrival {shown:tools.visible;epoch:root.page;durationMs:180;distance:4}
+                    transform:Arrival {id:bodyIn;shown:tools.visible&&root.page!==5;epoch:root.page;pageEntry:true;sequence:1}
+                    opacity:bodyIn.progress
                     Column {visible:root.page===4;spacing:14;width:parent.width
                         Rectangle {width:parent.width;height:120;color:root.sheet;border.color:root.line
                             Column {x:22;y:17;spacing:9;width:parent.width-44
@@ -967,51 +1013,41 @@ Window {
                         Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"restore";title:"恢复最近删除  ·  "+catalog.discarded;enabled:!catalog.busy&&catalog.discarded>0;onClicked:root.pop=11}
                     }
                     Column {id:settingsPanel;visible:root.page===5;width:parent.width;spacing:14
-                        Row {anchors.horizontalCenter:parent.horizontalCenter;spacing:6
-                            Repeater {model:[appearance,coverOptions,libraryPanel,drivesPanel,apiPanel,directoryPanel,tagsPanel]
-                                Command {required property var modelData
-                                    title:modelData.heading;symbol:modelData.symbol;stacked:true
-                                    onClicked:root.scrollSettings(modelData)
+                        SettingsGroup {
+                            id:appearance;visible:settingsNav.current===0;heading:"界面外观";marker:"01  /  DISPLAY"
+                            description:"这些选项仅影响本机管理端，选择后立即生效。"
+                            SettingRow {title:"主题";detail:"切换管理端的浅色和深色界面。"
+                                SettingsSwitch {
+                                    choices:["浅色","深色"];current:root.dark?1:0
+                                    onPicked:i=>{root.dark=i===1;catalog.remember("dark",root.dark)}
                                 }
                             }
-                        }
-                        SectionPane {id:appearance;heading:"界面外观";symbol:"theme";marker:"01  /  DISPLAY"
-                            Row {spacing:16
-                                Column {width:(appearance.bodyWidth-16)/2;spacing:6
-                                    Label {text:"运行模式";font.bold:true}
-                                    SortMenu {id:runtimeChoice;width:parent.width;choices:["标准","低配"];current:root.lite?1:0
-                                        onPicked:i=>{root.lite=!!i;catalog.remember("lite",i)}}
-                                    Label {width:parent.width;color:root.dim;font.pixelSize:12;wrapMode:Text.Wrap
-                                        text:root.lite?"缩小缩略图，关闭大面积过渡。":"使用更清晰的缩略图，可启用完整动效。"}
-                                }
-                                Column {width:(appearance.bodyWidth-16)/2;spacing:6
-                                    Label {text:"动画";font.bold:true}
-                                    SortMenu {id:motionChoice;width:parent.width;choices:["完整","简洁","关闭"];current:root.motionMode
-                                        onPicked:i=>{root.motionMode=i;catalog.remember("motion",i)}}
-                                    Label {width:parent.width;color:root.dim;font.pixelSize:12;wrapMode:Text.Wrap
-                                        text:root.lite&&root.motionMode!==2?"低配模式仅保留标题和选中反馈。":"选择后立即生效。"}
-                                }
+                            SettingRow {order:2;title:"运行模式";detail:root.lite?"缩小缩略图，减少大面积动画。":"显示更清晰的缩略图，可启用完整动效。"
+                                SortMenu {id:runtimeChoice;width:parent.width;choices:["标准","低配"];current:root.lite?1:0
+                                    onPicked:i=>{root.lite=!!i;catalog.remember("lite",i)}}
+                            }
+                            SettingRow {order:3;title:"动画";detail:root.lite&&root.motionMode!==2?"低配模式仅保留标题和选中反馈。":"完整模式包括分行入场、分类切换和弹窗过渡。"
+                                SortMenu {id:motionChoice;width:parent.width;choices:["完整","简洁","关闭"];current:root.motionMode
+                                    onPicked:i=>{root.motionMode=i;catalog.remember("motion",i)}}
                             }
                         }
-                        SectionPane {id:coverOptions;heading:"卡片包封面";symbol:"cover";marker:"02  /  COVERS"
-                            Row {spacing:16
-                                Column {width:(coverOptions.bodyWidth-16)/2;spacing:6
-                                    Label {text:"封面来源";font.bold:true}
-                                    SortMenu {id:coverChoice;width:parent.width;choices:["仅本地封面","允许在线图片"];current:root.online?1:0;onPicked:i=>root.online=!!i}
-                                    Label {width:parent.width;wrapMode:Text.Wrap;font.pixelSize:12;color:root.dim
-                                        text:root.online?"允许观众端加载公开图片链接。":"在线链接仅留在管理端。"}
-                                }
-                                Column {width:(coverOptions.bodyWidth-16)/2;spacing:6
-                                    Label {text:"导出画质";font.bold:true}
-                                    SortMenu {id:qualityChoice;width:parent.width;choices:["自动 · 优先标准画质","省流","精简"];current:root.coverPack;onPicked:i=>root.coverPack=i}
-                                    Label {width:parent.width;wrapMode:Text.Wrap;font.pixelSize:12;color:root.dim;text:"仅影响导出图片，保留本机封面。"}
-                                }
+                        SettingsGroup {id:coverOptions;visible:settingsNav.current===1;heading:"卡片包封面";marker:"02  /  COVERS"
+                            description:"保存后重新导出卡片包，观众才能看到改动。"
+                            SettingRow {title:"封面来源";detail:root.online?"允许观众端加载公开图片链接。":"在线链接仅留在管理端。"
+                                SortMenu {id:coverChoice;width:parent.width;choices:["仅本地封面","允许在线图片"];current:root.online?1:0;onPicked:i=>root.online=!!i}
+                            }
+                            SettingRow {order:2;title:"导出画质";detail:"仅影响导出图片，保留本机原图。"
+                                SortMenu {id:qualityChoice;width:parent.width;choices:["自动 · 优先标准画质","省流","精简"];current:root.coverPack;onPicked:i=>root.coverPack=i}
                             }
                             Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存图片设置";selected:true;onClicked:catalog.post("settings",{viewer:{onlineCovers:root.online,pack:root.packs[root.coverPack]}})}
                         }
-                        SectionPane {id:libraryPanel;heading:"游戏库资料";symbol:"library";marker:"03  /  PROFILE"
-                            Label {text:"游戏库名称";font.bold:true}
-                            Field {id:profileTitle;placeholderText:"猫猫游戏库";maximumLength:32;width:parent.width}
+                        SettingsGroup {id:libraryPanel;visible:settingsNav.current===2;heading:"游戏库资料";marker:"03  /  PROFILE"
+                            description:"仅填写准备公开的资料。保存后重新导出卡片包生效。"
+                            SettingRow {title:"游戏库名称";detail:"在观众端和分享时显示，最多 32 字。"
+                                Field {id:profileTitle;placeholderText:"猫猫游戏库";maximumLength:32;width:parent.width}
+                            }
+                            SettingRow {title:"品牌图像";detail:"库图标建议用方图，分享标识建议用横图。每张 PNG 最大 512 KB。";order:2;stacked:true
+                            Column {width:parent.width;spacing:6
                             Repeater {model:["游戏库图标","分享图标识"]
                                 Row {id:brandRow;required property int index;required property string modelData;spacing:8
                                     Label {width:145;height:38;text:parent.modelData}
@@ -1020,17 +1056,22 @@ Window {
                                     Action {text:"恢复默认";onClicked:{let a=root.brandFiles.slice();a[parent.index]="-";root.brandFiles=a}}
                                 }
                             }
-                            Label {text:"图标建议使用方图，分享标识建议使用横图。每张 PNG 最大 512 KB。";color:root.dim;width:parent.width;wrapMode:Text.Wrap}
-                            Label {text:"游戏库简介";font.bold:true}
-                            Basic.ScrollView {width:parent.width;height:78;clip:true;contentWidth:availableWidth; Area {id:profileAbout;placeholderText:"介绍这个库收录了什么，最多 500 字"}}
-                            Label {text:"观众公告";font.bold:true}
-                            Basic.ScrollView {width:parent.width;height:90;clip:true;contentWidth:availableWidth; Area {id:profileNote;placeholderText:"可选，最多 500 字"}}
-                            Label {text:"卡片包免责声明";font.bold:true}
-                            Basic.ScrollView {width:parent.width;height:108;clip:true;contentWidth:availableWidth; Area {id:profileDisclaimer;placeholderText:"由管理员撰写，最多 1500 字。留空不显示，不自动添加声明。"}}
-                            Action {id:ageFlag;height:42;width:parent.width;text:selected?"仅限 18 岁以上 · 已开启":"仅限 18 岁以上 · 已关闭";onClicked:selected=!selected}
-                            Label {text:"保存并重新导出 .mmcards 后生效。填写公告、声明或开启年龄限制时，读者需要确认这份卡片包的说明。";color:root.dim;width:parent.width;wrapMode:Text.Wrap}
-                            Label {text:"QQ 交流群 · 最多三个，留空隐藏";font.bold:true}
-                            Field {id:profileGroups;width:parent.width;placeholderText:"用逗号分隔群号";onTextChanged:root.qrFiles=["","",""]}
+                            }}
+                            SettingRow {title:"游戏库简介";order:3;ratio:.61;detail:"介绍这个库收录了什么。"
+                                Basic.ScrollView {width:parent.width;height:72;clip:true;contentWidth:availableWidth; Area {id:profileAbout;placeholderText:"最多 500 字"}}
+                            }
+                            SettingRow {title:"观众公告";order:4;ratio:.61;detail:"填写后，读者需要在打开卡片包时确认。"
+                                Basic.ScrollView {width:parent.width;height:80;clip:true;contentWidth:availableWidth; Area {id:profileNote;placeholderText:"可选，最多 500 字"}}
+                            }
+                            SettingRow {title:"卡片包免责声明";order:5;ratio:.61;detail:"声明仅对当前游戏库生效。"
+                                Basic.ScrollView {width:parent.width;height:96;clip:true;contentWidth:availableWidth; Area {id:profileDisclaimer;placeholderText:"由管理员撰写，最多 1500 字。留空不显示。"}}
+                            }
+                            SettingRow {title:"年龄限制";order:6;detail:"开启后，读者需确认已满 18 岁。"
+                                SettingsSwitch {id:ageFlag;property bool selected:false;choices:["开启","关闭"];current:selected?0:1;onPicked:i=>selected=i===0}
+                            }
+                            SettingRow {title:"QQ 交流群";order:7;detail:"最多三个，留空隐藏。";ratio:.61
+                                Field {id:profileGroups;width:parent.width;placeholderText:"用逗号分隔群号";onTextChanged:root.qrFiles=["","",""]}
+                            }
                             Repeater {model:root.groupIds.slice(0,3)
                                 Row {required property int index;required property string modelData;spacing:8
                                     Label {width:145;height:38;text:parent.modelData}
@@ -1042,54 +1083,72 @@ Window {
                             Label {text:"仅把准备公开的资料填在这里。更改群号后，请重新核对二维码。";color:root.dim;width:parent.width;wrapMode:Text.Wrap}
                             Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存资料";selected:true;onClicked:catalog.post("settings",{profile:{title:profileTitle.text,about:profileAbout.text,notice:profileNote.text,disclaimer:profileDisclaimer.text,adultOnly:ageFlag.selected,groups:root.groupIds},logoPath:root.brandFiles[0],shareLogoPath:root.brandFiles[1],qrFiles:root.qrFiles})}
                         }
-                        SectionPane {id:drivesPanel;heading:"全库网盘与解压码";symbol:"source";marker:"04  /  STORAGE"
-                            DriveEditor {id:globalDrives;global:true;width:drivesPanel.bodyWidth}
+                        SettingsGroup {id:drivesPanel;visible:settingsNav.current===3;heading:"全库网盘与解压码";marker:"04  /  STORAGE";description:"设置作品共用的下载入口。单独指定链接的作品仍使用自己的入口。"
+                            SettingRow {title:"全库网盘入口"
+                                detail:globalDrives.showGlobal?"观众可直接从目录打开网盘。":"隐藏目录入口。沿用默认链接的游戏仍可在详情页下载。"
+                                SettingsSwitch {choices:["显示","隐藏"];current:globalDrives.showGlobal?0:1
+                                    onPicked:i=>globalDrives.showGlobal=i===0}
+                            }
+                            SettingRow {title:"默认下载链接";detail:"链接随卡片包公开。名称和 ID 可以自动生成，同组 ID 不可重复。";stacked:true;order:2
+                                DriveEditor {id:globalDrives;global:true;separateHeader:true;width:parent.width}
+                            }
                             Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存网盘设置";selected:true;onClicked:catalog.post("settings",{drives:globalDrives.value()})}
                         }
-                        SectionPane {id:apiPanel;heading:"AI 接口";symbol:"ai";marker:"05  /  DEEPSEEK"
-                            Label {text:"接口地址和密钥仅保存在本机。配置后可使用 DeepSeek 识别和 AI 补全。";color:root.dim;font.pixelSize:13}
-                            Row {spacing:16
-                                Column {width:Math.floor((apiPanel.bodyWidth-16)*.6);spacing:6
-                                    Label {text:"API Base URL";font.bold:true}
-                                    Field {id:base;width:parent.width;placeholderText:"https://api.deepseek.com"}
-                                }
-                                Column {width:apiPanel.bodyWidth-16-base.width;spacing:6
-                                    Label {text:"模型";font.bold:true}
-                                    Field {id:modelName;width:parent.width;placeholderText:"模型名称"}
-                                }
+                        SettingsGroup {id:apiPanel;visible:settingsNav.current===4;heading:"AI 接口";marker:"05  /  DEEPSEEK"
+                            description:"接口地址和密钥只保存在本机。填写后可使用识别、翻译和 AI 补全。"
+                            SettingRow {title:"接口地址";detail:"API Base URL";ratio:.49
+                                Field {id:base;width:parent.width;placeholderText:"https://api.deepseek.com"}
                             }
-                            Label {text:"API Key";font.bold:true}
-                            Field {id:keyField;width:parent.width;echoMode:TextInput.Password;placeholderText:catalog.settings.ai&&catalog.settings.ai.hasKey?"已保存，留空保留现有密钥":"请输入 API Key"}
+                            SettingRow {title:"模型";order:2;detail:"填写服务提供方的模型名称。";ratio:.49
+                                Field {id:modelName;width:parent.width;placeholderText:"模型名称"}
+                            }
+                            SettingRow {title:"API Key";order:3;detail:"留空会保留已保存的密钥。";ratio:.49
+                                Field {id:keyField;width:parent.width;echoMode:TextInput.Password;placeholderText:catalog.settings.ai&&catalog.settings.ai.hasKey?"已保存，留空保留现有密钥":"请输入 API Key"}
+                            }
                             Row {anchors.horizontalCenter:parent.horizontalCenter;spacing:8
                                 Command {stacked:true;symbol:"save";title:"保存接口";selected:true;onClicked:{catalog.post("settings",{baseUrl:base.text,model:modelName.text,apiKey:keyField.text});keyField.clear()}}
                                 Command {stacked:true;symbol:"health";title:"测试已保存的接口";onClicked:catalog.post("ai/test",{})}
                                 Command {stacked:true;symbol:"delete";title:"清除密钥";danger:true;flat:true;onClicked:root.pop=9}
                             }
                         }
-                        SectionPane {id:directoryPanel;heading:"数据位置";symbol:"source";marker:"05  /  LOCAL"
-                            Label {width:parent.width;elide:Text.ElideMiddle;text:storagePath}
-                            Row {anchors.horizontalCenter:parent.horizontalCenter;spacing:8
-                                Command {stacked:true;symbol:"source";title:"打开数据目录";onClicked:Qt.openUrlExternally(storageUrl)}
-                                Command {stacked:true;symbol:"source";title:"打开备份目录";onClicked:Qt.openUrlExternally(backupUrl)}
+                        SettingsGroup {id:directoryPanel;visible:settingsNav.current===5;heading:"数据位置";marker:"06  /  LOCAL"
+                            SettingRow {title:"当前游戏库";detail:storagePath
+                                Command {width:parent.width;symbol:"source";title:"打开数据目录";onClicked:Qt.openUrlExternally(storageUrl)}
+                            }
+                            SettingRow {title:"备份";order:2;detail:"查看当前库的历史备份。"
+                                Command {width:parent.width;symbol:"source";title:"打开备份目录";onClicked:Qt.openUrlExternally(backupUrl)}
                             }
                         }
-                        SectionPane {id:tagsPanel;heading:"分类词库";symbol:"tag";marker:"06  /  TAGS"
-                        Group {options:root.categories;unit:122;current:root.taxGroup;onPick:n=>root.taxGroup=n}
-                        Row {spacing:8
-                            Field {id:newTag;width:205;placeholderText:"输入新选项";onAccepted:root.modifyTag(-1)}
-                            Action {text:"＋ 添加";enabled:newTag.text.trim().length>0;onClicked:root.modifyTag(-1)}
-                            Action {text:"保存分类";selected:true;onClicked:{root.taxonomyEdited=false;catalog.post("taxonomy",{taxonomy:root.taxonomyData})}}
-                            Action {text:"恢复默认";onClicked:root.pop=15}
+                        SettingsGroup {id:tagsPanel;visible:settingsNav.current===6;heading:"分类词库";marker:"07  /  TAGS"
+                            SettingRow {title:"标签管理";detail:"点击标签可停用或重新启用。停用后，已有作品的标签仍会保留。";stacked:true
+                                Column {width:parent.width;spacing:10
+                                    Group {options:root.categories;unit:122;current:root.taxGroup;onPick:n=>root.taxGroup=n}
+                                    Row {spacing:8;width:parent.width
+                                        Field {id:newTag;width:parent.width-addLabel.width-saveLabels.width-resetLabels.width-24;placeholderText:"输入新选项";onAccepted:root.modifyTag(-1)}
+                                        Command {id:addLabel;symbol:"plus";title:"添加";enabled:newTag.text.trim().length>0;onClicked:root.modifyTag(-1)}
+                                        Command {id:saveLabels;symbol:"save";title:"保存分类";selected:true;onClicked:{root.taxonomyEdited=false;catalog.post("taxonomy",{taxonomy:root.taxonomyData})}}
+                                        Action {id:resetLabels;text:"恢复默认";onClicked:root.pop=15}
+                                    }
+                                    GridView {width:parent.width;height:Math.min(contentHeight,root.height>=780?320:200);clip:true;cellWidth:width/Math.max(1,Math.floor(width/155));cellHeight:40;reuseItems:true
+                                        model:root.page===5?(root.taxonomyData[root.keys[root.taxGroup]]||[]):[]
+                                        delegate:Action {required property var modelData;required property int index
+                                            id:tagOption;width:GridView.view.cellWidth-7;height:35;onClicked:root.modifyTag(index)
+                                            Accessible.role:Accessible.CheckBox;Accessible.name:modelData.value;Accessible.checked:modelData.enabled
+                                            Rectangle {x:10;anchors.verticalCenter:parent.verticalCenter;width:16;height:16
+                                                color:tagOption.modelData.enabled?root.yellow:"transparent"
+                                                border.color:tagOption.modelData.enabled?"#191b19":root.dim
+                                                Glyph {anchors.centerIn:parent;width:13;ink:"#191b19";weight:2.5;symbol:"check";visible:tagOption.modelData.enabled}
+                                            }
+                                            Label {x:35;height:parent.height;width:parent.width-42;text:tagOption.modelData.value;color:tagOption.modelData.enabled?root.ink:root.dim}
+                                        }
+                                        Basic.ScrollBar.vertical:Basic.ScrollBar{width:6}
+                                    }
+                                }
+                            }
                         }
-                        Label {text:"点击切换启用状态。停用后已有作品的标签仍会保留。";color:root.dim}
-                        GridView {width:parent.width;height:210;clip:true;cellWidth:155;cellHeight:40;reuseItems:true
-                            model:root.page===5?(root.taxonomyData[root.keys[root.taxGroup]]||[]):[]
-                            delegate:Action {required property var modelData;required property int index
-                                width:148;height:35;alignLeft:true;text:(modelData.enabled?"✓  ":"–  ")+modelData.value;selected:modelData.enabled;onClicked:root.modifyTag(index)}
-                            Basic.ScrollBar.vertical:Basic.ScrollBar{width:6}
+                        SettingsGroup {visible:settingsNav.current===7;heading:"关于猫猫游戏库";marker:"08  /  ABOUT"
+                            Notice {width:parent.width;softwareOnly:true}
                         }
-                    }
-                        Notice {width:parent.width;softwareOnly:true}
                     }
                     Column {visible:root.page===6;spacing:12;width:parent.width
                         SectionPane {heading:"导入游戏";symbol:"batch";marker:"01  /  IMPORT"
@@ -1130,6 +1189,11 @@ Window {
         if(!currentNotice&&page===1)return editor.uid?"正在编辑游戏":"新增草稿自动保存在本机"
         return catalog.status
     }
+    StatusTip {
+        id:feedback;z:20
+        blocked:root.pop>0||shareWindow.active||catalog.busy
+        clearance:root.page===1||root.page===2||(!root.page&&catalog.selected>0)?135:58
+    }
     Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:39;color:root.sheet
         Rectangle {x:18;y:15;width:9;height:9;color:catalog.busy?root.yellow:root.inputWarning?"#db5a46":"#42bc89"}
         Label {x:36;height:39;width:parent.width-(catalog.batchActive?340:238);text:root.displayStatus;color:root.dim; font.pixelSize:13}
@@ -1140,12 +1204,13 @@ Window {
         }
     }
     Rectangle {
-        visible:root.pop>0;anchors.fill:parent;color:"#88121517"
-        MouseArea {anchors.fill:parent;onClicked:root.dismissDialog()}
+        visible:root.pop>0;anchors.fill:parent;color:Qt.rgba(.071,.082,.09,.533*popIn.opacity)
+        MouseArea {anchors.fill:parent;onClicked:if(root.pop!==21)popIn.leave()}
         Rectangle {
             width:550;height:dialogBody.height+49;color:root.sheet;anchors.centerIn:parent
-            transform:Arrival {id:popIn;epoch:root.pop;shown:root.pop>0;distance:7;durationMs:240}
-            opacity:.75+popIn.progress*.25
+            transform:Arrival {id:popIn;epoch:root.pop;shown:root.pop>0;dialog:true;onDeparted:root.dismissDialog()}
+            enabled:!popIn.leaving
+            opacity:popIn.opacity
             MouseArea {anchors.fill:parent}
             Rectangle {width:parent.width;height:4;color:root.yellow}
             Column {id:dialogBody;x:22;y:24;spacing:12;width:parent.width-44
@@ -1267,7 +1332,7 @@ Window {
                 Row {visible:root.pop!==21;spacing:8;anchors.horizontalCenter:parent.horizontalCenter
                     Command {visible:root.pop===7&&!!catalog.pendingFolder;symbol:"copy";title:"复制文件";onClicked:catalog.copyExportFiles()}
                     Command {visible:root.pop===22;symbol:"copy";title:"复制错误";onClicked:catalog.copy(catalog.status)}
-                    Action {id:dialogConfirm;text:root.pop===22?"返回导出设置":root.pop===10?"开始导出":root.pop===19?"确认清空":root.pop===20?"追加到本批":root.pop===18?"移除草稿":root.pop===7?"打开目录":root.pop===13?"保存评价":"确认";enabled:(root.pop!==10||(!!exportPath.text.trim()&&packPassword.text.length>=4))&&(root.pop!==20||!!extraTable.text.trim()&&!root.pasteIssue)&&(root.pop!==12||((root.aiScope>0||catalog.selected>0)&&(!aiLimit.text||aiLimit.acceptableInput)))&&(root.pop!==13||!score.text.trim()||(Number(score.text)>=0&&Number(score.text)<=10));selected:true;visible:root.pop!==2&&root.pop!==14
+                    Action {id:dialogConfirm;text:root.pop===6&&root.targetPage===root.homeTarget?"放弃修改并返回首页":root.pop===22?"返回导出设置":root.pop===10?"开始导出":root.pop===19?"确认清空":root.pop===20?"追加到本批":root.pop===18?"移除草稿":root.pop===7?"打开目录":root.pop===13?"保存评价":"确认";enabled:(root.pop!==10||(!!exportPath.text.trim()&&packPassword.text.length>=4))&&(root.pop!==20||!!extraTable.text.trim()&&!root.pasteIssue)&&(root.pop!==12||((root.aiScope>0||catalog.selected>0)&&(!aiLimit.text||aiLimit.acceptableInput)))&&(root.pop!==13||!score.text.trim()||(Number(score.text)>=0&&Number(score.text)<=10));selected:true;visible:root.pop!==2&&root.pop!==14
                         onClicked:{
                             if(root.pop===10){root.beginExport();return}
                             if(root.pop===22){root.pop=10;return}
@@ -1292,14 +1357,20 @@ Window {
                             }
                             if(p===4)catalog.bulk("set-source",{source:catalog.sourceIds[root.bulkSource]})
                             if(p===5)catalog.bulk("delete",{})
-                            if(p===6){editor.touched=false;if(root.targetPage<0){root.closing=true;root.close()}else root.navigate(root.targetPage)}
+                            if(p===6){
+                                editor.touched=false
+                                if(root.targetPage<0){
+                                    root.returningHome=root.targetPage===root.homeTarget
+                                    root.closing=true;root.close()
+                                }else root.navigate(root.targetPage)
+                            }
                             if(p===7)catalog.showDir()
                             if(p===9)catalog.post("settings",{clearKey:true})
                             if(p===11)catalog.post("restore",{})
                             if(p===12)catalog.suggestMany(root.autoApply,Number(aiLimit.text)||0,root.aiScope)
                         }
                     }
-                    Action {text:root.pop===7||root.pop===22?"关闭":"取消";flat:true;onClicked:root.dismissDialog()}
+                    Action {text:root.pop===7||root.pop===22?"关闭":"取消";flat:true;onClicked:if(root.pop!==21)popIn.leave()}
                 }
             }
         }
@@ -1387,17 +1458,83 @@ Window {
         running:qaMode&&typeof testExportDir==="undefined"&&typeof designProbe!=="undefined";repeat:true;interval:400
         property int step:0
         property real savedY:0
+        property int sectionIndex:0
+        property int sidebarWaits:0
         property var savedEditor:null
         function shot(n){if(!designProbe.shot(root,n))Qt.exit(91)}
         onTriggered:{
             if(!catalog.ready||catalog.busy)return
+            if(Qt.application.arguments.includes("--return-tour")){
+                if(step===0){shot(31);root.width=root.minimumWidth;root.edit(0)}
+                if(step===1){
+                    shot(32);editor.dirty();designProbe.send(leaveManager)
+                    if(root.pop!==6||root.returningHome||root.targetPage!==root.homeTarget){Qt.exit(151);return}
+                    root.dismissDialog()
+                }
+                if(step===2){
+                    if(!editor.touched||!root.visible||root.pop){Qt.exit(152);return}
+                    root.close()
+                    if(root.pop!==6||root.targetPage!==-1){Qt.exit(153);return}
+                    root.dismissDialog();designProbe.send(leaveManager)
+                }
+                if(step===3){if(root.pop!==6){Qt.exit(154);return};designProbe.send(dialogConfirm)}
+                if(step>3)Qt.exit(157)
+                ++step;return
+            }
+            if(Qt.application.arguments.includes("--sidebar-tour")){
+                const first=navItems.itemAt(0).tab, target=navItems.itemAt(5).tab
+                if(step===0){
+                    if(!first.selected||first.growth!==1){Qt.exit(137);return}
+                    root.navigate(5)
+                    if(!target.selected||target.edge||target.phase){Qt.exit(138);return}
+                }
+                if(step===1){
+                    // A busy render loop may deliver the probe before the last frame.
+                    if((first.animating||target.animating)&&sidebarWaits++<3)return
+                    if(first.animating||target.animating||target.growth!==1||target.edge!==1||target.phase!==1||first.growth){
+                        console.log("sidebar incomplete",target.phase,target.growth,target.edge,first.growth,sidebarWaits)
+                        Qt.exit(139);return
+                    }
+                    if(!designProbe.shot(root,67)){Qt.exit(140);return}
+                    root.navigate(0);root.navigate(5);root.navigate(0)
+                    root.motionMode=2
+                    if(first.edge!==1||first.growth!==1||target.growth||first.stripeMotion){Qt.exit(141);return}
+                    root.motionMode=0;root.lite=true;root.navigate(5)
+                    if(target.edge!==1||!target.selected||target.stripeMotion){Qt.exit(142);return}
+                    console.log("PASS sidebar entry, rapid reselection, motion off and low load");Qt.quit()
+                }
+                ++step;return
+            }
             if(step===0){
+                if(Qt.application.arguments.includes("--settings-tour")&&(root.lite||root.motionMode!==0)){Qt.exit(215);return}
                 root.lite=false;root.motionMode=0;root.enterEditor({id:"G0001",legacyId:"46",name:"星海航线",source:"S1",platform:"both",genres:["SLG"],summary:"第一段\n\n第二段",note:"管理员测试",rating:8.5})
                 if(!titleIn.running){Qt.exit(92);return}
+            }
+            if(Qt.application.arguments.includes("--ribbon-tour")){
+                if(step===1){if(dirtyNotice.dirty){Qt.exit(228);return};editor.dirty()}
+                if(step===2){
+                    if(!dirtyNotice.dirty||dirtyNotice.reveal!==1){Qt.exit(229);return}
+                    shot(97);root.navigate(5)
+                    if(root.pop!==6||root.page!==1){Qt.exit(230);return}
+                    root.pop=0;editor.touched=false
+                }
+                if(step===3){
+                    if(dirtyNotice.visible){Qt.exit(231);return}
+                    console.log("PASS unsaved notice, navigation guard and removal");Qt.quit()
+                }
+                step++;return
             }
             if(step===1){shot(1);if(editor.value().summary!=="第一段\n\n第二段"||editor.value().platform!=="both"){Qt.exit(93);return}
                 editor.dirty();root.navigate(5);if(root.pop!==6||root.page!==1){Qt.exit(94);return}
                 root.pop=0;editor.touched=false;root.navigate(5)}
+            if(step===2&&Qt.application.arguments.includes("--settings-tour")){
+                if(!settingsNav.visible||tools.contentY!==0||settingsBody.height<=0||settingsNav.current!==sectionIndex){Qt.exit(213);return}
+                shot(70+sectionIndex)
+                if(++sectionIndex===settingsNav.count){console.log("PASS settings categories, scrolling and layout");Qt.quit();return}
+                tools.contentY=Math.max(0,tools.contentHeight-tools.height)
+                designProbe.send(settingsNav.itemAt(sectionIndex),0)
+                return
+            }
             if(step===2){shot(2);designProbe.send(motionChoice,0)}
             if(step===3){if(!motionChoice.expanded){Qt.exit(95);return};designProbe.send(motionChoice.itemAt(2),0)}
             if(step===4){if(root.motionMode!==2){Qt.exit(96);return};root.dark=true;root.width=1000;root.height=650;root.scrollSettings(apiPanel)}

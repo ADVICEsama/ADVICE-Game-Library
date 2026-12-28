@@ -34,7 +34,8 @@ static void record(QtMsgType,const QMessageLogContext &,const QString &s){
     static QMutex mutex;QMutexLocker lock(&mutex);
     report.write(s.toUtf8()+"\n");report.flush();
 }
-int runUnifiedViewer(QGuiApplication &app,bool software,const QString &incoming,const QString &previewSite={});
+int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,bool &returnHome,const QString &incoming,const QString &previewSite={});
+static int runWorkspace(QGuiApplication &app,bool software,const QStringList &flags,bool &returnHome);
 int main(int argc,char **argv){
     const bool software=qEnvironmentVariable("QT_QUICK_BACKEND")=="software"||
         QSettings(QSettings::IniFormat,QSettings::UserScope,"MaoMaoOpen","NativePreview").value("ui/software",0).toInt()||
@@ -54,15 +55,30 @@ int main(int argc,char **argv){
         },true);});
         return app.exec();
     }
+    // Startup arguments are one-shot. Destroy the role engine and release the
+    // library lock before showing a fresh chooser, even after a file launch.
+    QStringList flags=app.arguments();
+    const bool checkReturn=flags.contains("--return-tour")&&(flags.contains("--qa")||flags.contains("--bench"));
+    for(;;){
+        bool returnHome=false;
+        app.setApplicationName("NativeManager");
+        int result=runWorkspace(app,software,flags,returnHome);
+        if(result||!returnHome)return result;
+        const bool testSwitch=checkReturn&&flags.contains("--qa");
+        flags={app.applicationFilePath()};
+        if(testSwitch)flags<<"--qa-home-viewer"<<"--bench"<<"--design"<<"--return-tour";
+        else if(checkReturn)flags<<"--qa-returned";
+    }
+}
+static int runWorkspace(QGuiApplication &app,bool software,const QStringList &flags,bool &returnHome){
     auto home=QCoreApplication::applicationDirPath();
-    const auto flags=app.arguments();
     QString base,incoming,previewSite;
     bool viewing=false;
     const bool homeTest=flags.contains("--qa-home-viewer")||flags.contains("--qa-home-drop");
     if(!homeTest&&(flags.contains("--viewer")||flags.contains("--site")||flags.contains("--bench")||flags.contains("--self-test")
        ||(flags.size()==2&&flags.at(1).endsWith(".mmcards",Qt::CaseInsensitive)))){
         if(flags.size()>1&&flags.at(1).endsWith(".mmcards",Qt::CaseInsensitive))incoming=QFileInfo(flags.at(1)).absoluteFilePath();
-        return runUnifiedViewer(app,software,incoming);
+        return runUnifiedViewer(app,software,flags,returnHome,incoming);
     }
     if(flags.contains("--qa-library")){
         try{
@@ -100,6 +116,11 @@ int main(int argc,char **argv){
         chooser.load(QUrl("qrc:/LibrarySetup.qml"));
         if(chooser.rootObjects().isEmpty())return 42;
         auto page=qobject_cast<QQuickWindow*>(chooser.rootObjects().first());
+        if(flags.contains("--qa-returned")){
+            app.processEvents();
+            return page&&page->isVisible()&&!page->property("managing").toBool()
+                &&page->findChild<QQuickItem*>("viewerChoice")&&page->findChild<QQuickItem*>("managerChoice")?0:149;
+        }
         if(flags.contains("--manager"))QMetaObject::invokeMethod(page,"openManager");
         if(homeTest){
             if(flags.contains("--qa-multiple")){
@@ -159,16 +180,16 @@ int main(int argc,char **argv){
         base=setup.selected;
     }
     // Release the chooser engine before constructing either workspace.
-    if(viewing)return runUnifiedViewer(app,software,incoming,previewSite);
+    if(viewing)return runUnifiedViewer(app,software,flags,returnHome,incoming,previewSite);
     app.setQuitOnLastWindowClosed(true);
-    if(app.arguments().contains("--qa-launch"))return QFileInfo::exists(base+"/data/games.json")?0:44;
-    bool qa=app.arguments().contains("--qa");
-    const bool realThumbs=qa&&app.arguments().contains("--qa-covers");
-    if(app.arguments().contains("--qa-export")){
-        if(!app.arguments().contains("--cards"))return 45;
+    if(flags.contains("--qa-launch"))return QFileInfo::exists(base+"/data/games.json")?0:44;
+    bool qa=flags.contains("--qa");
+    const bool realThumbs=qa&&flags.contains("--qa-covers");
+    if(flags.contains("--qa-export")){
+        if(!flags.contains("--cards"))return 45;
         Admin model(base,true);
         bool exporting=false;
-        const auto args=app.arguments();
+        const auto args=flags;
         const QString dest=args.contains("--destination")?args.value(args.indexOf("--destination")+1):QString();
         QObject::connect(&model,&Admin::exportChanged,&app,[&]{
             QFile log(home+"/export-qa.log");
@@ -260,12 +281,12 @@ int main(int argc,char **argv){
         QQmlApplicationEngine engine;
         Share poster(engine);
 
-        if(qa&&app.arguments().contains("--export-ui"))engine.rootContext()->setContextProperty("testExportDir",base+"/卡片包 测试");
-        if(qa&&app.arguments().contains("--design"))engine.rootContext()->setContextProperty("designProbe",&pointer);
-        if(qa&&app.arguments().contains("--pointer"))engine.rootContext()->setContextProperty("pointerProbe",&pointer);
+        if(qa&&flags.contains("--export-ui"))engine.rootContext()->setContextProperty("testExportDir",base+"/卡片包 测试");
+        if(qa&&flags.contains("--design"))engine.rootContext()->setContextProperty("designProbe",&pointer);
+        if(qa&&flags.contains("--pointer"))engine.rootContext()->setContextProperty("pointerProbe",&pointer);
         engine.rootContext()->setContextProperty("catalog",&model);
         engine.rootContext()->setContextProperty("qaMode",qa);
-        engine.rootContext()->setContextProperty("stressMode",qa&&app.arguments().contains("--stress"));
+        engine.rootContext()->setContextProperty("stressMode",qa&&flags.contains("--stress"));
         engine.rootContext()->setContextProperty("sheetFixture",qa&&QFileInfo::exists(base+"/data/test-workspace.json"));
         QString testImage;
         if(qa){
@@ -320,6 +341,8 @@ int main(int argc,char **argv){
             });
         }
         code=app.exec();
+        returnHome=engine.rootObjects().first()->property("returningHome").toBool();
+        if(qa&&flags.contains("--return-tour")&&!returnHome&&!code)code=150;
     }
     if(mutex){ReleaseMutex(mutex);CloseHandle(mutex);}
     return code;

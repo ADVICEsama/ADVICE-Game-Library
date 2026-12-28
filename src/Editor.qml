@@ -389,8 +389,8 @@ Item {
         }
     }
     component Caption:Label {height:21;font.bold:true;font.pixelSize:13}
-    transform:Arrival {id:editorIn;shown:form.visible;epoch:form.activeDraft;distance:7;durationMs:240}
-    opacity:.84+editorIn.progress*.16
+    transform:Arrival {id:editorIn;shown:form.visible;epoch:form.activeDraft;pageEntry:true;sequence:1}
+    opacity:editorIn.progress
     Flickable {
         id:scroller;width:parent.width;height:parent.height-(form.showActions?82:0);clip:true;pixelAligned:true;contentHeight:cols.height+14
         boundsBehavior:Flickable.StopAtBounds
