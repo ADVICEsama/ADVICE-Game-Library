@@ -1,5 +1,6 @@
 #pragma once
 #include <QtCore>
+#include "Drives.h"
 #include <QtNetwork>
 #include <QTextDocument>
 #include <QImage>
@@ -73,16 +74,7 @@ inline Arr links(QJsonValue values,bool publish){
     return result;
 }
 inline Obj drives(const Obj &settings){
-    Obj d=settings["drives"].toObject();
-    Obj out{{"code",d["code"].toString().trimmed()}};
-    require(out["code"].toString().size()<=80,"解压码太长");
-    const QMap<QString,QString> domains{{"quark","pan.quark.cn"},{"uc","drive.uc.cn"},{"baidu","pan.baidu.com"}};
-    for(auto k:domains.keys()){
-        auto link=url(d[k].toString(),true);QUrl u(link);
-        require(link.isEmpty()||(u.scheme()=="https"&&u.host()==domains[k]&&u.port(443)==443),"请使用 "+domains[k]+" 的 HTTPS 分享地址");
-        out[k]=link;
-    }
-    return out;
+    return storage::normalize(settings["drives"].toObject());
 }
 inline Obj viewerSettings(const Obj &s){
     auto v=s["viewer"].toObject();auto p=v["pack"].toString();
@@ -158,6 +150,7 @@ inline Obj publicData(const Obj &db,const Obj &settings){
         const auto translation=publicText(g["summaryZh"].toString());
         d["summary"]=g["useTranslated"].toBool()&&!original.isEmpty()&&!translation.trimmed().isEmpty()?translation:original;
         d["note"]=publicText(g["publicReview"].toString());
+        storage::setOverride(d,g["download"]);
         d["website"]=url(g["website"].toString());d["links"]=links(g["links"],true);d["platforms"]=platforms(g);
         d["recommended"]=g["recommended"].toBool();
         for(auto k:{"thumb","full"}){

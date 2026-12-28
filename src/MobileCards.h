@@ -1,5 +1,6 @@
 #pragma once
 #include "CardPack.h"
+#include "Drives.h"
 #include <QImageReader>
 
 namespace mobile {
@@ -128,6 +129,7 @@ inline void update(QJsonObject &doc,cards::Index &entries,const QString &id,cons
         game["name"]=name;game["legacyId"]=number;game["source"]=source;
         for(QString key:{"summary","note","recommended","platforms","genres","styles","features","themes","extraTags","aliases"})
             if(values.contains(key))game[key]=QJsonValue::fromVariant(values.value(key));
+        if(values.contains("download"))storage::setOverride(game,QJsonValue::fromVariant(values.value("download")));
         if(values.contains("rating")){
             QString text=values["rating"].toString().trimmed();
             if(text.isEmpty())game.remove("rating");

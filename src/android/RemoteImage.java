@@ -27,4 +27,37 @@ public final class RemoteImage {
         } catch(Exception ignored) {return null;}
         finally { if(c!=null)c.disconnect(); }
     }
+    public static int postCards(String address, String body, String path) {
+        HttpsURLConnection c = null;
+        try {
+            URL url = new URL(address);
+            if (!"https".equals(url.getProtocol()) || url.getUserInfo()!=null) return 0;
+            c = (HttpsURLConnection)url.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Content-Type","application/json");
+            c.setRequestProperty("Accept-Encoding","identity");
+            byte[] data = body.getBytes("UTF-8");
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(data.length);
+            try (java.io.OutputStream out=c.getOutputStream()) { out.write(data); }
+            int status=c.getResponseCode(), limit=97*1024*1024;
+            if(status!=200)return status;
+            if(c.getContentLength()>limit)return 413;
+            long deadline=android.os.SystemClock.elapsedRealtime()+120000;
+            try (InputStream in=c.getInputStream(); java.io.FileOutputStream file=new java.io.FileOutputStream(path)) {
+                byte[] buffer=new byte[65536];
+                for(int n;(n=in.read(buffer))!=-1;){
+                    if(android.os.SystemClock.elapsedRealtime()>deadline)return 0;
+                    if((limit-=n)<0)return 413;
+                    file.write(buffer,0,n);
+                }
+            }
+            return 200;
+        } catch (Exception ignored) { return 0; }
+        finally { if(c!=null)c.disconnect(); }
+    }
 }

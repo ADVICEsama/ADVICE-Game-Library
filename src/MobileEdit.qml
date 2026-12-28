@@ -24,7 +24,7 @@ Rectangle {
     MouseArea {anchors.fill:parent;onWheel:function(w){w.accepted=true}}
     function splitTags(value){return [...new Set(value.split(/[,，、\n]/).map(s=>s.trim()).filter(s=>!!s))]}
     function values(){
-        let data={legacyId:number.text,name:nameField.text,source:sourceKey,platforms:platforms,
+        let data={download:gameDrives.value(),legacyId:number.text,name:nameField.text,source:sourceKey,platforms:platforms,
             rating:score.text,recommended:recommended,summary:summary.text,note:review.text}
         if(extra.text!==(record.extraTags||[]).join("、"))data.extraTags=splitTags(extra.text)
         if(aliases.text!==(record.aliases||[]).join("、"))data.aliases=splitTags(aliases.text)
@@ -45,10 +45,10 @@ Rectangle {
         error=""
         if(exporting){
             if(password.text!==repeatPass.text){error="两次口令不一致";return}
-            reader.exportCards(password.text,{adultOnly:ageFlag.selected,notice:packNote.text,disclaimer:packTerms.text})
+            reader.exportCards(password.text,{drives:exportDrives.value(),adultOnly:ageFlag.selected,notice:packNote.text,disclaimer:packTerms.text})
         }else reader.saveGame(key,values(),false,imageUri?"selected":"")
     }
-    Component.onCompleted:snapshot=JSON.stringify(values())
+    Component.onCompleted:{gameDrives.fill(record.download);exportDrives.fill(catalog.drives);snapshot=JSON.stringify(values())}
     Connections {
         target:reader
         function onCoverSelected(result){
@@ -113,6 +113,8 @@ Rectangle {
                 Field {id:password;placeholderText:"口令 · 4 至 128 个字符";maximumLength:128;echoMode:TextInput.Password}
                 Field {id:repeatPass;placeholderText:"再次输入口令";maximumLength:128;echoMode:TextInput.Password}
                 Help {text:"请妥善保管口令。接收者在电脑或手机上导入时需要填写。"}
+                Caption {text:"本次导出的全库网盘"}
+                DriveEditor {id:exportDrives;global:true;mobile:true;width:parent.width}
                 Caption {text:"卡片包说明"}
                 Help {text:"以下设置只写入本次导出的文件。留空并关闭年龄限制时，打开卡片无需确认。"}
                 Action {id:ageFlag;width:parent.width;height:46;selected:!!catalog.profile.adultOnly
@@ -141,6 +143,8 @@ Rectangle {
                     }
                 }
                 Field {id:nameField;placeholderText:"游戏名称（必填）";text:form.record.name||""}
+                Caption {text:"下载入口"}
+                DriveEditor {id:gameDrives;mobile:true;width:parent.width;defaults:catalog.drives}
                 Field {id:aliases;placeholderText:"别名，用顿号分隔";text:(form.record.aliases||[]).join("、")}
                 Caption {text:"来源"}
                 Flow {width:parent.width;spacing:6

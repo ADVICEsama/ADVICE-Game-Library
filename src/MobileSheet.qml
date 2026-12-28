@@ -75,7 +75,7 @@ Rectangle {
             Rectangle {width:parent.width*.25;height:3;color:"#fc54f6"}
         }
         Rectangle {x:12;y:18;width:4;height:18;rotation:10;color:root.yellow}
-        Label {x:25;y:8;height:38;font.bold:true;font.pixelSize:17;text:["","浏览设置","网盘与 QQ 交流群","排列方式","游戏详情","跳转页码"][root.panel]}
+        Label {x:25;y:8;height:38;font.bold:true;font.pixelSize:17;text:["","浏览设置",root.resourceTitle,"排列方式","游戏详情","跳转页码"][root.panel]}
         Command {symbol:"close";hint:"关闭";width:44;height:44;anchors.right:parent.right;anchors.rightMargin:5;y:5;onClicked:root.back()}
         Flickable {
             id:scroller;x:10;y:54;width:parent.width-20;height:parent.height-y-9;clip:true
@@ -118,12 +118,7 @@ Rectangle {
                     }
                 }
                 Column {id:drives;visible:root.panel===2;spacing:7;width:parent.width
-                    Row {spacing:4
-                        Repeater {model:["quark","uc","baidu"]
-                            Action {required property int index;required property string modelData;visible:!!catalog.drives[modelData];width:(body.width+4)/3-4;size:12;text:(root.panel===4?"复制":"")+["夸克","UC","百度"][index]+(root.panel===2?" ↗":"");onClicked:root.panel===2?catalog.openLink(catalog.drives[modelData]):root.copy(catalog.drives[modelData])}
-                        }
-                    }
-                    Action {visible:!!catalog.drives.code;text:"复制解压码   "+(catalog.drives.code||"");width:body.width;onClicked:root.copy(catalog.drives.code)}
+                    DriveLinks {width:body.width;group:root.showDrives?catalog.drives:{}}
                 }
                 Column {visible:root.panel===2&&root.groups.length>0;spacing:9;width:parent.width
                     Label {text:"复制群号搜索加入，或扫描下方可用的二维码";height:26;anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:13}
@@ -162,12 +157,8 @@ Rectangle {
                         Action {text:"下一张";enabled:root.multipleImages||root.canNext;onClicked:root.picture(1)}
                     }
                     Label {width:parent.width;wrapMode:Text.Wrap;text:(root.game.platform||"")+"   "+(root.game.id||"")+"   "+(root.game.rating>=0?"★ "+root.game.rating:"")+"   "+(root.game.tags||"");color:root.dim}
-                    Row {spacing:4
-                        Repeater {model:["quark","uc","baidu"]
-                            Action {required property int index;required property string modelData;visible:!!catalog.drives[modelData];width:(body.width+4)/3-4;size:12;text:"复制"+["夸克","UC","百度"][index];onClicked:root.copy(catalog.drives[modelData])}
-                        }
-                    }
-                    Action {visible:!!catalog.drives.code;text:"复制解压码   "+(catalog.drives.code||"");width:body.width;onClicked:root.copy(catalog.drives.code)}
+                    Label {visible:gameLinks.visible;text:"下载入口";font.bold:true;font.pixelSize:16}
+                    DriveLinks {id:gameLinks;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
                     Row {spacing:6
                         Command {id:directShare;symbol:"share";title:"分享到其他应用";size:13;extent:17;gap:5;height:46
                             width:body.width-previewShare.width-6;selected:true;onClicked:poster.shareNow(root.game,catalog.drives)}

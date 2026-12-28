@@ -166,7 +166,7 @@ Item {
         name.text=d.name||"";number.text=String(d.legacyId||"");rating.text=d.rating==null?"":String(d.rating)
         aliases.text=(d.aliases||[]).join("、")
         summary.text=d.summary||"";zh.text=d.summaryZh||"";useZh=!!(d.useTranslated&&zh.text);note.text=d.note||"";review.text=d.publicReview||""
-        recommend=!!d.recommended;website.text=d.website||"";pending=d.aiPending||null
+        gameDrives.fill(d.download);recommend=!!d.recommended;website.text=d.website||"";pending=d.aiPending||null
         let path=d.imagePath||"",pictures=[d.remoteCover,...(d.previewUrls||[])].filter(Boolean)
         if(/^https?:\/\//i.test(path)){if(!d.remoteCover)pictures.unshift(path);else pictures.push(path);path=""}
         images.text=Array.from(new Set(pictures)).join("\n")
@@ -181,7 +181,7 @@ Item {
         let list=urls(),d={id:uid,name:name.text.trim(),legacyId:number.text.trim(),rating:rating.text.trim(),
             aliases:split(aliases.text),source:catalog.sourceIds[src]||"S1",platform:platforms[plat],
             summary:summary.text,summaryZh:zh.text,useTranslated:useZh&&!!zh.text.trim(),note:note.text,publicReview:review.text,recommended:recommend,website:website.text.trim(),
-            remoteCover:list.shift()||"",previewUrls:list,links:[]}
+            download:gameDrives.value(),remoteCover:list.shift()||"",previewUrls:list,links:[]}
         for(let i=0;i<4;i++)d[keys[i]]=split(tagBoxes[i].values)
         d.extraTags=split(extras.text)
         for(let line of links.text.split("\n")){
@@ -442,6 +442,9 @@ Item {
                     Caption {text:"别名"}
                     Field {id:aliases;placeholderText:"原名、英文名等，用顿号分隔";width:parent.width}
                 }
+                SectionPane {id:gameDownloads;heading:"下载入口";symbol:"source";marker:"01B  /  DOWNLOAD"
+                    DriveEditor {id:gameDrives;width:gameDownloads.bodyWidth;defaults:catalog.settings.drives||{};onEdited:form.dirty()}
+                }
                 SectionPane {id:imports;heading:"调用 DeepSeek";symbol:"ai";collapsible:true;detail:raw.text||website.text?"已填写":"网址 / 原文"
                 Row {spacing:6
                     Field {id:website;width:imports.bodyWidth-212;placeholderText:"游戏详情网址"}
@@ -599,7 +602,7 @@ Item {
                 Field {id:extras;width:parent.width;placeholderText:"额外标签 · 可用顿号分隔"}
                 Area {id:links;placeholderText:"其他链接，每行一条，标题 | 网址";linesHeight:78}
                 }
-                SectionPane {visible:!!form.pending;heading:"待审核建议";symbol:"ai";marker:"06  /  ASSIST"
+                SectionPane {visible:!!form.pending;heading:"待审核建议";symbol:"ai";marker:"07  /  ASSIST"
                 Row {visible:!!form.pending;spacing:6
                     Action {text:"采纳建议";selected:true;enabled:!form.touched&&!catalog.busy;onClicked:catalog.post("ai/apply",{id:form.uid})}
                     Action {text:"忽略";enabled:!form.touched&&!catalog.busy;onClicked:catalog.post("ai/dismiss",{id:form.uid})}

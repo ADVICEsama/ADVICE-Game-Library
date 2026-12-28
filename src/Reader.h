@@ -1,6 +1,7 @@
 #pragma once
 #include "Catalog.h"
 #include "CardPack.h"
+#include "CardServer.h"
 #include "MobileCards.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
@@ -30,13 +31,14 @@ class Reader final: public QObject{
     Q_PROPERTY(bool restoring MEMBER restoring NOTIFY changed)
     Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
     Q_PROPERTY(bool requiredPack READ requiredPack NOTIFY changed)
+    Q_PROPERTY(QString serverAddress MEMBER serverAddress NOTIFY changed)
     Q_PROPERTY(QString file MEMBER file NOTIFY changed)
     Q_PROPERTY(QString message MEMBER message NOTIFY changed)
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool high MEMBER high NOTIFY changed)
     Catalog &model;
     CardImages *provider;
-    QString selected,cache,file,message;
+    QString selected,cache,file,message,serverAddress;
     bool restoring=false,autoLoad=false,accepted=false,visible=false,busy=false,high=true,unlocked=false,testing=false;
     QTimer poll;
     QThread *worker=nullptr;
@@ -104,6 +106,7 @@ class Reader final: public QObject{
 #endif
         worker=QThread::create([job,id,values,remove,uri,password,exporting,chosen=selection,path=exporting?pendingExport:cache]{
             try{
+                if(exporting&&values.contains("drives"))job->doc["drives"]=storage::normalize(QJsonObject::fromVariantMap(values.value("drives").toMap()));
                 if(!exporting)mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
                 job->json=mobile::payload(job->doc);
                 job->files["data/games.js"]=job->json;
@@ -141,6 +144,7 @@ public:
         accepted=model.shell||model.noticeAccepted();
         visible=!accepted||requiredPack();
         if(test&&!qaCache.isEmpty()){testing=false;cache=qaCache;}
+        if(!test)serverAddress=QSettings(cache+".ini",QSettings::IniFormat).value("server").toString();
         autoLoad=loadLocal||requiredPack();
         if(!incoming.isEmpty()){
             // An explicit file takes precedence over the remembered pack.
@@ -261,28 +265,55 @@ public:
     void testOpen(const QString &path,const QString &pass){selected=path;unlock(pass);}
     Q_INVOKABLE void unlock(QString password){
         if(!accepted||busy||selected.isEmpty())return;
-        busy=true;restoring=password.isEmpty()&&selected==cache;message=restoring?"正在打开本地卡片…":"正在校验口令和卡片资料…";emit changed();
+        startUnlock(password,{},{});
+    }
+    Q_INVOKABLE void syncCards(QString address,QString login,QString password){
+        if(!accepted||busy)return;
+        try{
+            if(login.isEmpty()||login.size()>128||password.size()<4||password.size()>128)
+                throw QStringLiteral("请填写访问密码和 4–128 位卡片口令");
+            startUnlock(password,cardserver::baseAddress(address),login);
+        }catch(const QString &e){message=e;emit changed();}
+    }
+private:
+    void startUnlock(QString password,QString server,QString login){
+        QString digest;
+        if(!server.isEmpty()&&unlocked&&saved()){
+            QSettings meta(cache+".ini",QSettings::IniFormat);
+            if(server==meta.value("server").toString()&&cardserver::stamp(cache)==meta.value("stamp").toString())
+                digest=meta.value("sha256").toString();
+        }
+        busy=true;restoring=server.isEmpty()&&password.isEmpty()&&selected==cache;
+        message=!server.isEmpty()?"正在登录并检查更新，有新版时将下载并校验…":restoring?"正在打开本地卡片…":"正在校验口令和卡片资料…";emit changed();
         auto data=std::make_shared<cards::Index>();auto issue=std::make_shared<QString>();
         auto raw=std::make_shared<QJsonObject>();
-        worker=QThread::create([path=selected,password,data,issue,raw,dest=cache,test=testing]{
+        auto latest=std::make_shared<QString>();
+        worker=QThread::create([path=selected,password,data,issue,raw,dest=cache,test=testing,server,login,digest,latest]{
             try{
-                QString src=path;
+                QByteArray encrypted;
+                if(!server.isEmpty()){
+                    encrypted=cardserver::fetch(server,login,digest);
+                    if(encrypted.isEmpty())return;
+                    *latest=QString::fromLatin1(QCryptographicHash::hash(encrypted,QCryptographicHash::Sha256).toHex());
+                }else{
+                    QString src=path;
 #ifdef Q_OS_ANDROID
-                QTemporaryFile temp;
-                if(path.startsWith("content://")){
-                    if(!temp.open())throw QStringLiteral("缓存空间不足");
-                    src=temp.fileName();temp.close();
-                    if(!QJniObject::callStaticMethod<jboolean>("cn/maomao/library/viewer/ViewerActivity","copyPack","(Ljava/lang/String;Ljava/lang/String;)Z",
-                        QJniObject::fromString(path).object<jstring>(),QJniObject::fromString(src).object<jstring>()))
-                        throw QStringLiteral("无法读取，请先下载完整文件，再用「选择卡片包」打开。");
-                }
+                    QTemporaryFile temp;
+                    if(path.startsWith("content://")){
+                        if(!temp.open())throw QStringLiteral("缓存空间不足");
+                        src=temp.fileName();temp.close();
+                        if(!QJniObject::callStaticMethod<jboolean>("cn/maomao/library/viewer/ViewerActivity","copyPack","(Ljava/lang/String;Ljava/lang/String;)Z",
+                            QJniObject::fromString(path).object<jstring>(),QJniObject::fromString(src).object<jstring>()))
+                            throw QStringLiteral("无法读取，请先下载完整文件，再用「选择卡片包」打开。");
+                    }
 #endif
-                QFile f(src);if(!f.open(QIODevice::ReadOnly)||f.size()>97*1024*1024)
-                    throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
-                auto encrypted=f.readAll();f.close();
+                    QFile f(src);if(!f.open(QIODevice::ReadOnly)||f.size()>97*1024*1024)
+                        throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
+                    encrypted=f.readAll();f.close();
+                }
                 QByteArray key;
                 const auto wipe=qScopeGuard([&]{key.fill(0);});
-                if(src==dest&&encrypted.startsWith("MMLOCAL1")){
+                if(server.isEmpty()&&path==dest&&encrypted.startsWith("MMLOCAL1")){
                     cards::ensure(encrypted.size()>12);
                     auto n=qFromBigEndian<quint32>(encrypted.constData()+8);
                     cards::ensure(n&&n<=16384&&encrypted.size()>12+n);
@@ -316,11 +347,21 @@ public:
                 }
             }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
         });
-        connect(worker,&QThread::finished,this,[this,data,issue,raw]{
+        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,local=server.isEmpty()&&selected==cache]{
             worker->deleteLater();worker=nullptr;busy=false;message=*issue;
             if(restoring&&!message.isEmpty())file="本地卡片包";
             restoring=false;
             if(message.isEmpty()){
+                if(!server.isEmpty()&&latest->isEmpty()){
+                    message="本地已是最新版本，无需重复下载。";emit changed();return;
+                }
+                if(!testing&&!local){
+                    QSettings meta(cache+".ini",QSettings::IniFormat);
+                    if(!server.isEmpty()){
+                        serverAddress=server;meta.setValue("server",server);
+                        meta.setValue("stamp",cardserver::stamp(cache));meta.setValue("sha256",*latest);
+                    }else{meta.remove("stamp");meta.remove("sha256");}
+                }
                 document=*raw;
                 auto payload=data->take("data/games.js");
                 {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}

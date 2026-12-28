@@ -2,12 +2,19 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 Rectangle {
     id:gate;objectName:"noticeGate"
+    property bool online:false
+    component ServerField: Basic.TextField {
+        width:parent.width;height:46;enabled:!reader.busy
+        color:root.ink;placeholderTextColor:root.dim;selectByMouse:true
+        background:Rectangle {color:root.color;border.color:parent.activeFocus?root.ink:root.line}
+    }
+    function resetSecrets(){login.clear();localKey.clear();password.clear()}
     color:root.color
     focus:true
-    Connections {target:reader;function onChanged(){if(!reader.accepted){password.clear();viewport.contentY=0;gate.forceActiveFocus()}}}
+    Connections {target:reader;function onChanged(){if(!reader.visible||!reader.accepted)gate.resetSecrets();if(!reader.accepted){viewport.contentY=0;gate.forceActiveFocus()}}}
     readonly property bool desktop:Qt.platform.os==="windows"&&!Qt.application.arguments.includes("--mobile")
     Connections {target:reader;function onFileSelected(){
-        password.clear()
+        gate.online=false;gate.resetSecrets()
         if(gate.desktop&&reader.accepted)password.forceActiveFocus()
         else {gate.forceActiveFocus();Qt.inputMethod.hide()}
     }}
@@ -35,6 +42,23 @@ Rectangle {
                 Notice {softwareOnly:true;visible:reader.accepted&&!reader.restoring;width:parent.width}
                 Column {visible:reader.accepted;width:parent.width;spacing:12
                     Label {text:"导入游戏卡片";font.bold:true;font.pixelSize:20}
+                    Row {
+                        visible:!reader.restoring;width:parent.width;enabled:!reader.busy
+                        Action {width:Math.floor(parent.width/2);height:42;text:"本地文件";selected:!gate.online;onClicked:{gate.online=false;gate.resetSecrets()}}
+                        Action {width:Math.floor(parent.width/2);height:42;text:"服务器更新";objectName:"onlineTab";selected:gate.online;onClicked:{gate.online=true;gate.resetSecrets()}}
+                    }
+                    Column {
+                        visible:gate.online;width:parent.width;spacing:10
+                        ServerField {id:host;objectName:"serverAddress";text:reader.serverAddress;maximumLength:1024
+                            placeholderText:"服务器地址，如 library.example.org:8443";inputMethodHints:Qt.ImhUrlCharactersOnly}
+                        ServerField {id:login;objectName:"serverPassword";maximumLength:128;echoMode:TextInput.Password;placeholderText:"服务器访问密码"}
+                        Action {id:separate;width:parent.width;alignLeft:true;selected:false;enabled:!reader.busy
+                            text:(selected?"☑  ":"□  ")+"使用独立的卡片口令";onClicked:{selected=!selected;localKey.clear()}}
+                        ServerField {id:localKey;visible:separate.selected;maximumLength:128;echoMode:TextInput.Password;placeholderText:"卡片口令 · 仅用于本机解密"}
+                        Label {width:parent.width;wrapMode:Text.Wrap;color:root.dim;lineHeight:1.3
+                            text:"仅连接可信服务器。访问密码会发送给该服务器，默认也用来解密卡片。本机记住地址，不保存密码。更新会替换本地库，请先导出要保留的修改。"}
+                    }
+                    Column {visible:!gate.online;width:parent.width;spacing:12
                     Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?"请输入分享者提供的口令。导入成功后，新的加密包将替换本机保存的上一份包。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
                     Command {
                         visible:gate.desktop;width:parent.width;height:84;stacked:true;extent:24;symbol:"source"
@@ -54,15 +78,16 @@ Rectangle {
                         background:Rectangle {color:root.color;border.color:password.activeFocus?root.ink:root.line}
                         onAccepted:if(text.length>=4)reader.unlock(text)
                     }
-                    Label {text:reader.message;visible:!!text;width:parent.width;wrapMode:Text.Wrap;color:reader.busy?root.dim:catalog.dark?"#ffab9e":"#ad3828"}
+                    }
+                    Label {text:reader.message;visible:!!text;width:parent.width;wrapMode:Text.Wrap;color:reader.busy||text.includes("最新版本")?root.dim:catalog.dark?"#ffab9e":"#ad3828"}
                 }
                 Row {width:parent.width;spacing:8
                     Action {width:Math.floor(parent.width*.30);height:46;text:reader.accepted&&!reader.requiredPack?"取消":"退出";enabled:!reader.busy;onClicked:reader.cancel()}
                     Action {width:parent.width-parent.spacing-Math.floor(parent.width*.30);height:46;selected:true
                         objectName:"noticeContinue"
-                        text:!reader.accepted?(catalog.profile.adultOnly?"我已满 18 周岁":"我已阅读，继续"):reader.busy?"校验中…":"解锁并打开"
-                        enabled:!reader.busy&&(!reader.accepted||!!reader.file&&password.text.length>=4)
-                        onClicked:if(reader.accepted){Qt.inputMethod.hide();reader.unlock(password.text)}else reader.consent()
+                        text:!reader.accepted?(catalog.profile.adultOnly?"我已满 18 周岁":"我已阅读，继续"):reader.busy?"处理中…":gate.online?"检查并更新":"解锁并打开"
+                        enabled:!reader.busy&&(!reader.accepted||(gate.online?host.text.trim().length>0&&login.text.length>0&&(separate.selected?localKey:login).text.length>=4:!!reader.file&&password.text.length>=4))
+                        onClicked:if(reader.accepted){Qt.inputMethod.hide();if(gate.online)reader.syncCards(host.text,login.text,separate.selected?localKey.text:login.text);else reader.unlock(password.text)}else reader.consent()
                     }
                 }
             }

@@ -412,7 +412,7 @@ public:
             return path.isEmpty()?QString():QUrl::fromLocalFile(base+"/site/"+path).toString();
         };
         auto platforms=row["platforms"].toArray();
-        return {{"number",row["legacyId"].toVariant().toString()},{"name",row["name"].toString()},
+        return {{"download",row["download"].toVariant()},{"number",row["legacyId"].toVariant().toString()},{"name",row["name"].toString()},
             {"aliases",native::words(row["aliases"]).join(" · ")},{"tags",labels.join("  ·  ")},
             {"source",sources.value(sourceIds.indexOf(src),src)},{"summary",row["summary"].toString()},
             {"note",row["note"].toString()},{"full",row["remoteCover"].toString()},

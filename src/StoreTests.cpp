@@ -47,12 +47,32 @@ static void runChecks(){
     Obj settings{{"ai",Obj{{"apiKey","secret-canary"}}}};
     write(root+"/data/settings.json",compact(settings));
     Store store(root);
+    auto old=storage::normalize(Obj{{"quark","https://pan.quark.cn/"},{"uc","https://drive.uc.cn/"}});
+    require(old["entries"].toArray().size()==2&&old["uc"]=="https://drive.uc.cn/","legacy drives");
+    Obj mirror{{"name","Mirror"},{"id","M1"},{"url","https://mega.nz/file/demo#example"}};
+    Obj alt{{"name","Backup"},{"id","M2"},{"url","https://mega.nz/folder/other"}};
+    Obj custom{{"entries",Arr{mirror,alt}},{"code","QA-only"},{"custom",true}};
+    require(storage::normalize(custom)["entries"].toArray().size()==2,"same provider mirrors");
+    alt["id"]="m1";
+    try{storage::normalize(Obj{{"entries",Arr{mirror,alt}}});throw 2;}catch(const QString&){}
+    try{storage::normalize(Obj{{"entries",Arr{Obj{{"url","file:///test"}}}}});throw 2;}catch(const QString&){}
+    require(storage::provider("sub.lanzoux.com")=="lanzou"&&storage::provider("pan.quark.cn.example.org")=="other","provider matches");
+
     Obj entry{{"name","QA entry"},{"links",Arr{Obj{{"title","test"},{"url","https://links.invalid/page"}}}},{"legacyId","0046"},{"note","private-canary"},{"summary","first\n\nsecond"},
         {"publicReview","public review"},{"recommended",true},{"platform","both"},
         {"remoteCover","https://example.org/a.jpg"},{"previewUrls",Arr{"https://example.org/b.jpg"}}};
     auto added=store.perform("games/add",{{"entries",Arr{entry,entry}}});
     require(added["added"].toArray().size()==1&&added["skipped"].toArray().size()==1,"deduplication");
     auto viewPath=root+"/site/data/games.js";
+    old["showGlobal"]=false;
+    store.perform("settings",{{"drives",old}});
+    require(read(viewPath).contains("\"showGlobal\":false"),"global navigation hidden");
+    store.perform("games/G0001",{{"download",custom}});
+    require(read(viewPath).contains("QA-only")&&read(viewPath).contains("https://mega.nz/file/demo#example"),"custom downloads");
+    store.perform("games/G0001",{{"download",Obj{{"custom",true},{"entries",Arr{}}}}});
+    require(read(viewPath).contains("\"download\"")&&!read(viewPath).contains("QA-only"),"hidden downloads");
+    store.perform("games/G0001",{{"download",Obj{{"custom",false}}}});
+    require(!read(viewPath).contains("\"download\"")&&read(viewPath).contains("https://drive.uc.cn/"),"inherit downloads");
     auto view=read(viewPath);
     require(view.contains("links.invalid")&&!view.contains("canary")&&!view.contains("example.org")&&view.contains("public review")&&view.contains("first\\n\\nsecond"),"public fields");
     require(!compact(store.perform("games",{})).contains("secret-canary"),"settings");

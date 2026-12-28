@@ -1,3 +1,4 @@
+#include "Drives.h"
 #include "Share.h"
 #include <QMimeData>
 #include <QDateTime>
@@ -219,13 +220,14 @@ void qrPanel(QPainter &p,int x,int y,int width,const QList<Drive> &links,QString
     if(!code.isEmpty())label(p,QRect(x+156,y+2,width-156,38),"解压码   "+code,19,true,ink,Qt::AlignRight);
     for(int i=0;i<links.size();++i){
         const auto &link=links[i];
-        int left=x+(links.size()==1?(width-140)/2:(width-140)*i/(links.size()-1));
-        label(p,QRect(left,y+39,140,29),link.name,16,true,ink,Qt::AlignHCenter);
-        p.fillRect(left-1,y+71,142,142,rule);
-        p.fillRect(left,y+72,140,140,Qt::white);
+        int row=i/3,cols=qMin(3,int(links.size())-3*row),ry=y+180*row;
+        int left=x+(cols==1?(width-140)/2:(width-140)*(i%3)/(cols-1));
+        label(p,QRect(left,ry+39,140,29),QFontMetricsF(face(16,true)).elidedText(link.name,Qt::ElideRight,140),16,true,ink,Qt::AlignHCenter);
+        p.fillRect(left-1,ry+71,142,142,rule);
+        p.fillRect(left,ry+72,140,140,Qt::white);
         int n=link.qr.getSize(),unit=280/(n+8);
         p.save();p.resetTransform();p.setRenderHint(QPainter::Antialiasing,false);
-        int ox=2*left+(280-n*unit)/2,oy=2*(y+72)+(280-n*unit)/2;
+        int ox=2*left+(280-n*unit)/2,oy=2*(ry+72)+(280-n*unit)/2;
         for(int j=0;j<n;++j)for(int k=0;k<n;++k)
             if(link.qr.getModule(k,j))p.fillRect(ox+k*unit,oy+j*unit,unit,unit,Qt::black);
         p.restore();
@@ -246,17 +248,25 @@ void paintBrand(QPainter &p,const QRect &area,const QVariantMap &options){
 }
 QList<Drive> driveCodes(const QVariantMap &drives,QString &error){
     QList<Drive> links;
-    for(const auto &pair:QList<QPair<QString,QString>>{{"quark","夸克网盘"},{"uc","UC 网盘"},{"baidu","百度网盘"}}){
-        QString address=drives.value(pair.first).toString().trimmed();
+    const auto entries=storage::normalize(QJsonObject::fromVariantMap(drives),false).value("entries").toArray();
+    for(const auto &entry:entries){
+        QString address=entry.toObject().value("url").toString(),name=entry.toObject().value("name").toString();
         if(address.isEmpty())continue;
-        if(QUrl(address).scheme()!="https"||address.contains(QChar::Null)){error=pair.second+"地址无效";return {};}
+        if(QUrl(address).scheme()!="https"||address.contains(QChar::Null)){error=name+"地址无效";return {};}
         try{
             auto qr=QR::encodeText(address.toUtf8().constData(),QR::Ecc::MEDIUM);
-            if(qr.getSize()>132){error=pair.second+"链接过长，请使用较短的分享链接";return {};}
-            links.append({pair.second,std::move(qr)});
-        }catch(const std::exception &){error=pair.second+"二维码生成失败，请检查链接";return {};}
+            if(qr.getSize()>132){error=name+"链接过长，请使用较短的分享链接";return {};}
+            links.append({name,std::move(qr)});
+        }catch(const std::exception &){error=name+"二维码生成失败，请检查链接";return {};}
     }
     return links;
+}
+QVariantMap effectiveDrives(const QVariantMap &row,const QVariantMap &defaults){
+    auto result=row.value("download").toMap();
+    if(!result.contains("entries"))return defaults;
+    result.remove("custom");
+    if(defaults.contains("shareLogo"))result["shareLogo"]=defaults.value("shareLogo");
+    return result;
 }
 QImage compose(const QVariantMap &game,const QVariantMap &drives,const QImage &art,QString &error){
     auto links=driveCodes(drives,error);if(!error.isEmpty())return {};
@@ -273,7 +283,7 @@ QImage compose(const QVariantMap &game,const QVariantMap &drives,const QImage &a
     const int aliasHeight=game.value("aliases").toString().trimmed().isEmpty()?0:32;
     const int extra=heading.below?heading.height+10:qMax(0,heading.height+aliasHeight-122);
     const int top=tall?227+extra:extended?80:92;
-    const int footer=links.isEmpty()?0:238;
+    const int footer=links.isEmpty()?0:238+(links.size()>3?180:0);
     int artHeight=int(left/r+.5);
     int leftEnd=(tall?600:(extended?318:194)+artHeight)+extra;
     const int spanAfter=leftEnd-top+18;
@@ -353,7 +363,7 @@ using LoadArt=std::function<QImage(const QVariantMap &)>;
 QImage sheet(const Entries &items,int per,int page,int pages,const QVariantMap &drives,
              const LoadArt &load,QString &error){
     if(items.isEmpty()){error="请先选择游戏";return {};}
-    if(per==1)return compose(items.first(),drives,load(items.first()),error);
+    if(per==1)return compose(items.first(),effectiveDrives(items.first(),drives),load(items.first()),error);
     auto links=driveCodes(drives,error);
     if(!error.isEmpty())return {};
     QList<GameHeading> headings;
@@ -364,7 +374,7 @@ QImage sheet(const Entries &items,int per,int page,int pages,const QVariantMap &
         auto &h=headings.emplaceBack(item.value("name").toString(),393,680,false);
         foot+=270+(h.below?qMax(0,h.height-34):0);
     }
-    const int height=foot+(links.isEmpty()?14:242);
+    const int height=foot+(links.isEmpty()?14:242+(links.size()>3?180:0));
     if(height>4096){error="标题过长，请减少每张图的游戏数量";return {};}
     QImage image(2400,height*2,QImage::Format_RGB32);
     if(image.isNull()){error="内存不足，请减小每图数量";return {};}
@@ -521,6 +531,7 @@ void Share::shareNow(QVariantMap game,QVariantMap drives){
     beginPicture(game,drives,android());
 }
 void Share::beginPicture(QVariantMap game,QVariantMap drives,bool direct){
+    drives=effectiveDrives(game,drives);
     if(opened||game.isEmpty())return;
     opened=busy=true;
     QString no=game.value("number").toString();
@@ -675,6 +686,16 @@ int Share::check(const QString &dir){
     writePages(true,scratch.path());stop();jobs.waitForDone();
     if(exporting||busy||done!=0)return 65;
     close();
+    QVariantList entries;
+    for(int i=0;i<6;++i)entries<<QVariantMap{{"name",QString("Mirror %1").arg(i)},{"url",QString("https://example.org/%1").arg(i)}};
+    auto first=games.first().toMap();
+    first["download"]=QVariantMap{{"entries",entries},{"code","custom-only"}};
+    games[0]=first;
+    showBatch(games,links);
+    if(!wait()||!split||pages()!=5||drives.value("code")!="custom-only"||drives.contains("uc"))return 71;
+    configure(4,0,true,false,false);
+    if(!wait()||split||pages()!=2||!drives.isEmpty()||ordered.first().contains("download"))return 72;
+    close();
     return 0;
 }
 #endif
@@ -698,8 +719,18 @@ void Share::configure(int size,int sort,bool includeText,bool qr,bool code){
         return sort==1?x>y:x<y;
     });
     if(!includeText)for(auto &row:ordered){row.remove("summary");row.remove("note");}
-    drives=qr?originalDrives:QVariantMap{};
-    if(!code)drives.remove("code");
+    split=false;drives.clear();
+    for(int i=0;i<ordered.size();++i){
+        auto &row=ordered[i];
+        if(!qr){row.remove("download");continue;}
+        auto group=effectiveDrives(row,originalDrives);
+        group.remove("showGlobal");
+        if(!code)group.remove("code");
+        if(!i)drives=group;
+        else if(group!=drives&&per!=1)split=true;
+        row["download"]=group;
+    }
+    if(split)per=1;
     renderPage();
 }
 void Share::turn(int index){

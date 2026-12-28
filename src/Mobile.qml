@@ -201,7 +201,7 @@ Window {
         Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;x:10;y:11;width:28;height:28}
         Label {text:catalog.profile.title||"猫猫游戏库";width:105;font.bold:true;font.pixelSize:17;x:45;y:5;height:40}
         Row {anchors.right:parent.right;y:5
-            Command {visible:root.groups.length>0||!!(catalog.drives.quark||catalog.drives.uc||catalog.drives.baidu||catalog.drives.code);symbol:"source";hint:"网盘与交流群";title:root.width>440?"网盘":"";width:root.width>440?77:44;height:41;flat:true;onClicked:root.openSheet(2)}
+            Command {visible:root.groups.length>0||root.showDrives;symbol:"source";hint:root.resourceTitle;title:root.width>440?(root.showDrives?"网盘":"群聊"):"";width:root.width>440?77:44;height:41;flat:true;onClicked:root.openSheet(2)}
             Command {symbol:"theme";hint:"切换主题";title:root.width>440?(catalog.dark?"浅色":"深色"):"";width:root.width>440?77:44;height:41;flat:true;onClicked:catalog.dark=!catalog.dark}
             Command {id:openOptions;symbol:"settings";hint:"设置";title:root.width>440?"设置":"";width:root.width>440?77:44;height:41;flat:true;onClicked:root.openSheet(1)}
         }
@@ -371,9 +371,9 @@ Window {
                 Label {x:94;y:62;width:parent.width-96;color:root.dim;text:catalog.stats;font.pixelSize:13}
             }
             Row {width:parent.width;spacing:4
-                Repeater {model:["我的收藏","浏览历史","网盘与群聊"]
+                Repeater {model:root.showDrives||root.groups.length?["我的收藏","浏览历史",root.resourceTitle]:["我的收藏","浏览历史"]
                     Command {required property int index;required property string modelData
-                        stacked:true;symbol:["star","clock","source"][index];title:modelData;width:Math.floor((personal.width-8)/3);height:74
+                        stacked:true;symbol:["star","clock","source"][index];title:modelData;width:Math.floor((personal.width+4)/(root.showDrives||root.groups.length?3:2))-4;height:74
                         onClicked:if(index<2)root.navigate(index+1);else root.openSheet(2)
                     }
                 }
@@ -383,7 +383,7 @@ Window {
                 Command {symbol:"plus";title:"新增游戏";width:(parent.width-8)/2;height:50;onClicked:root.startEdit("",false)}
                 Command {symbol:"share";title:"导出卡片包";width:(parent.width-8)/2;height:50;onClicked:root.startEdit("",true)}
             }
-            Command {symbol:"source";title:"导入加密游戏卡片";height:50;width:parent.width;onClicked:reader.open()}
+            Command {symbol:"source";title:"导入卡片 / 在线更新";height:50;width:parent.width;onClicked:reader.open()}
             Command {symbol:"settings";title:"浏览设置";height:50;width:parent.width;onClicked:root.openSheet(1)}
             Rectangle {color:root.sheet;width:parent.width;height:notice.height+32
                 Notice {id:notice;includeSoftware:true;x:16;y:16;width:parent.width-32}
@@ -408,6 +408,8 @@ Window {
             }
         }
     }
+    readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
+    readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml"}
     Connections {target:reader
         function onImported(){poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}

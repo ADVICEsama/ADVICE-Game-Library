@@ -24,6 +24,8 @@ class Share final : public QObject {
     Q_PROPERTY(QString destination MEMBER destination NOTIFY changed)
     QList<QVariantMap> original,ordered;
     QVariantMap drives;
+    Q_PROPERTY(bool split MEMBER split NOTIFY changed)
+    bool split=false;
     int page=0,per=4,done=0;
     bool exporting=false;
     QString destination;

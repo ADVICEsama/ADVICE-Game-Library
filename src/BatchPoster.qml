@@ -82,8 +82,8 @@ Rectangle {
                             }
                         }
                     }
-                    Label {visible:!mask.slim;width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;color:root.dim;lineHeight:1.3
-                        text:!mask.intro?"仅展示公开资料和封面。":mask.format?"合图每部最多展示三行简介，逐张模式保留完整段落。":"每部游戏单独生成一张，保留完整简介。"}
+                    Label {visible:!mask.slim||poster.split;width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;color:root.dim;lineHeight:1.3
+                        text:poster.split?"下载入口不同，已按游戏分图。关闭二维码可合图。":!mask.intro?"仅展示公开资料和封面。":mask.format?"合图每部最多展示三行简介，逐张模式保留完整段落。":"每部游戏单独生成一张，保留完整简介。"}
                 }
             }
         }

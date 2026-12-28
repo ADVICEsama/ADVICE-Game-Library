@@ -26,6 +26,8 @@ Window {
     width: demoMode?1250:1420; height: demoMode?800:900
     minimumWidth: 930; minimumHeight: 630
     visible: true
+    readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
+    readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml";focus:active}
     component WindowButtons: Row {
         spacing:6
@@ -305,7 +307,7 @@ Window {
         Row {
             id:windowTools;anchors.right:parent.right;anchors.rightMargin:8;y:18;spacing:6
             Command {symbol:"theme";title:root.width<1100?"":catalog.dark?"浅色":"深色";hint:"切换主题";flat:true;onClicked:catalog.dark=!catalog.dark}
-            Command {visible:(catalog.profile.groups||[]).length>0||!!(catalog.drives.quark||catalog.drives.uc||catalog.drives.baidu||catalog.drives.code);symbol:"source";title:root.width<1100?"":"网盘";hint:"网盘与交流群";flat:true;onClicked:panels.open(2)}
+            Command {visible:(catalog.profile.groups||[]).length>0||root.showDrives;symbol:"source";title:root.width<1100?"":root.showDrives?"网盘":"群聊";hint:root.resourceTitle;flat:true;onClicked:panels.open(2)}
             Command {symbol:"settings";title:"设置";flat:true;onClicked:panels.open(1)}
             Rectangle {height:22;width:1;y:8;color:root.line}
             WindowButtons {}
@@ -326,7 +328,7 @@ Window {
             }
             Flickable {
                     pixelAligned:true;
-                y:48;height:parent.height-y-sideLinks.height-18;width:parent.width;clip:true;visible:!root.collapsed
+                y:48;height:parent.height-y-(sideLinks.visible?sideLinks.height:0)-18;width:parent.width;clip:true;visible:!root.collapsed
                 contentHeight:filters.height+18;boundsBehavior:Flickable.StopAtBounds
                 Column {
                     id:filters;width:parent.width-8;spacing:8
@@ -383,17 +385,9 @@ Window {
                 Basic.ScrollBar.vertical: Basic.ScrollBar {width:5}
             }
             Column {
-                id:sideLinks;width:parent.width-10;visible:!root.collapsed;anchors.bottom:parent.bottom;anchors.bottomMargin:6;spacing:5
+                id:sideLinks;width:parent.width-10;visible:!root.collapsed&&(root.showDrives||(catalog.profile.groups||[]).length>0);anchors.bottom:parent.bottom;anchors.bottomMargin:6;spacing:5
                 Rectangle {width:parent.width;height:1;color:root.line}
-                Row {spacing:4
-                    Repeater {model:["quark","uc","baidu"]
-                        Action {required property int index;required property string modelData
-                            visible:!!catalog.drives[modelData];width:64;height:32;size:13;text:["夸克","UC","百度"][index]+" ↗"
-                            onClicked:catalog.openLink(catalog.drives[modelData])
-                        }
-                    }
-                }
-                Action {flat:true;width:parent.width;height:26;visible:!!catalog.drives.code;text:"解压码  "+(catalog.drives.code||"");onClicked:root.copy(catalog.drives.code)}
+                DriveLinks {width:parent.width;group:root.showDrives?catalog.drives:{};compact:true}
                 Command {visible:(catalog.profile.groups||[]).length>0;symbol:"batch";title:"QQ 交流群";width:parent.width;height:34;onClicked:panels.open(2)
                     Rectangle {width:4;height:parent.height;color:root.yellow}
                 }
@@ -622,7 +616,7 @@ Window {
             Action {width:50;height:96;anchors.verticalCenter:parent.verticalCenter;text:"‹";size:38;enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
             Action {width:50;height:96;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"›";size:38;enabled:root.canNext;onClicked:root.show(root.opened+1)}
             Item {
-                x:70;y:72;width:parent.width-140;height:parent.height-234
+                x:70;y:72;width:parent.width-140;height:Math.max(110,detailDrives.y-(detailDrives.visible?111:94))
                 Rectangle {
                     id:coverPreview;width:parent.width*.47;height:parent.height-(slideNav.visible?48:0);color:root.color;clip:true
                     Image {anchors.fill:parent;id:posterArt;source:detail.visible&&root.game.images?(root.game.images[root.slide]||""):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:root.lite?620:860}
@@ -665,19 +659,13 @@ Window {
                     Action {text:"›";onClicked:root.slide=(root.slide+1)%root.game.images.length}
                 }
             }
-            Rectangle {width:parent.width-140;x:70;y:parent.height-149;height:1;color:root.line}
-            Row {
-                anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-129;spacing:10
-                Repeater {
-                    model:["quark","uc","baidu","code"]
-                    delegate: Action {
-                        required property int index
-                        required property string modelData
-                        visible:!!catalog.drives[modelData];height:44;width:144
-                        text:["复制夸克链接","复制 UC 链接","复制百度链接","解压码  "+(catalog.drives.code||"")][index]
-                        onClicked:root.copy(catalog.drives[modelData])
-                    }
-                }
+            Label {visible:detailDrives.visible;x:70;y:detailDrives.y-29;height:22;text:"下载入口";font.bold:true}
+            Rectangle {width:parent.width-x-70;x:detailDrives.visible?146:70;y:detailDrives.y-18;height:1;color:root.line}
+            DriveLinks {
+                id:detailDrives;anchors.horizontalCenter:parent.horizontalCenter
+                width:Math.min(parent.width-140,Math.max(1,items)*218)
+                anchors.bottom:parent.bottom;anchors.bottomMargin:78
+                group:root.game.download||catalog.drives;copyLink:true
             }
             Row {
                 anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-62;spacing:12

@@ -105,6 +105,7 @@ class Store {
             if(v.isEmpty())g["rating"]=QJsonValue::Null;
             else{bool ok=false;auto n=v.toDouble(&ok);require(ok&&n>=0&&n<=10,"评分必须在 0 到 10 之间");g["rating"]=n;}
         }
+        if(input.contains("download"))storage::setOverride(g,input["download"]);
         if(input.contains("links"))g["links"]=links(input["links"],false);
         for(auto k:{"website","remoteCover"})if(input.contains(k))g[k]=url(input[k].toString(),true);
         if(input.contains("previewUrls")){

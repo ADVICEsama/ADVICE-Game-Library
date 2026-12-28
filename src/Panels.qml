@@ -24,7 +24,7 @@ Rectangle {
             Rectangle {height:3;width:parent.width*.25;color:"#00d5ff"}
             Rectangle {height:3;width:parent.width*.25;color:"#fc54f6"}
         }
-        Label {x:22;y:14;height:38;font.pixelSize:21;font.bold:true;text:modal.panel===2?"网盘与 QQ 交流群":"浏览设置"}
+        Label {x:22;y:14;height:38;font.pixelSize:21;font.bold:true;text:modal.panel===2?root.resourceTitle:"浏览设置"}
         Command {symbol:"close";hint:"关闭";anchors.right:parent.right;anchors.rightMargin:16;y:14;onClicked:modal.close()}
         Flickable {
             id:content;x:22;y:68;width:parent.width-38;height:parent.height-y-14
@@ -53,7 +53,7 @@ Rectangle {
             }
             Column {
                 id:options;visible:modal.panel===1;width:content.width-10;spacing:10
-                Command {symbol:"source";title:"导入加密游戏卡片";width:parent.width;onClicked:{modal.close();reader.open()}}
+                Command {symbol:"source";title:"导入卡片 / 在线更新";width:parent.width;onClicked:{modal.close();reader.open()}}
                 Notice {includeSoftware:true;width:parent.width}
                 Rectangle {width:parent.width;height:1;color:root.line}
                 OptionRow {title:"主题";choices:["浅色","深色","跟随系统"];current:catalog.automaticTheme?2:catalog.dark?1:0;onChoose:i=>catalog.chooseTheme(i)}
@@ -95,12 +95,7 @@ Rectangle {
             }
             Column {
                 id:resources;visible:modal.panel===2;width:content.width-8;spacing:12
-                Row {spacing:6;anchors.horizontalCenter:parent.horizontalCenter
-                    Repeater {model:["quark","uc","baidu"]
-                        Action {required property int index;required property string modelData;visible:!!catalog.drives[modelData];width:139;text:["夸克","UC","百度"][index]+"  ↗";onClicked:catalog.openLink(catalog.drives[modelData])}
-                    }
-                }
-                Action {width:parent.width;visible:!!catalog.drives.code;text:"复制解压码   "+(catalog.drives.code||"");onClicked:root.copy(catalog.drives.code)}
+                DriveLinks {width:parent.width;group:root.showDrives?catalog.drives:{}}
                 Rectangle {width:parent.width;height:1;color:root.line}
                 Row {spacing:6;anchors.horizontalCenter:parent.horizontalCenter
                     Repeater {model:modal.ids

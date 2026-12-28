@@ -470,7 +470,7 @@ Window {
         if(!s.ai)return
         base.text=s.ai.baseUrl;modelName.text=s.ai.model;keyField.text=""
         brandFiles=["",""];profileTitle.text=s.profile.title;profileAbout.text=s.profile.about||"";profileNote.text=s.profile.notice;profileDisclaimer.text=s.profile.disclaimer||"";ageFlag.selected=!!s.profile.adultOnly;profileGroups.text=s.profile.groups.join("、");qrFiles=["","",""]
-        quark.text=s.drives.quark||"";uc.text=s.drives.uc||"";baidu.text=s.drives.baidu||"";code.text=s.drives.code||""
+        globalDrives.fill(s.drives)
         online=s.viewer.onlineCovers;coverPack=Math.max(0,packs.indexOf(s.viewer.pack))
         taxonomyData=JSON.parse(JSON.stringify(s.taxonomy))
     }
@@ -1042,23 +1042,9 @@ Window {
                             Label {text:"仅把准备公开的资料填在这里。更改群号后，请重新核对二维码。";color:root.dim;width:parent.width;wrapMode:Text.Wrap}
                             Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存资料";selected:true;onClicked:catalog.post("settings",{profile:{title:profileTitle.text,about:profileAbout.text,notice:profileNote.text,disclaimer:profileDisclaimer.text,adultOnly:ageFlag.selected,groups:root.groupIds},logoPath:root.brandFiles[0],shareLogoPath:root.brandFiles[1],qrFiles:root.qrFiles})}
                         }
-                        SectionPane {id:drivesPanel;heading:"网盘与解压码";symbol:"source";marker:"04  /  STORAGE"
-                            Label {text:"保存后更新本地预览，重新导出后分享给观众。留空可隐藏对应入口。";color:root.dim;font.pixelSize:13}
-                            Row {spacing:16
-                                Column {width:(drivesPanel.bodyWidth-16)/2;spacing:6
-                                    Label {text:"夸克网盘";font.bold:true}
-                                    Field {id:quark;width:parent.width;placeholderText:"https://pan.quark.cn/…"}
-                                    Label {text:"百度网盘";font.bold:true}
-                                    Field {id:baidu;width:parent.width;placeholderText:"https://pan.baidu.com/…"}
-                                }
-                                Column {width:(drivesPanel.bodyWidth-16)/2;spacing:6
-                                    Label {text:"UC 网盘";font.bold:true}
-                                    Field {id:uc;width:parent.width;placeholderText:"https://drive.uc.cn/…"}
-                                    Label {text:"解压码";font.bold:true}
-                                    Field {id:code;placeholderText:"可选";width:parent.width}
-                                }
-                            }
-                            Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存网盘设置";selected:true;onClicked:catalog.post("settings",{drives:{quark:quark.text,uc:uc.text,baidu:baidu.text,code:code.text}})}
+                        SectionPane {id:drivesPanel;heading:"全库网盘与解压码";symbol:"source";marker:"04  /  STORAGE"
+                            DriveEditor {id:globalDrives;global:true;width:drivesPanel.bodyWidth}
+                            Command {anchors.horizontalCenter:parent.horizontalCenter;stacked:true;symbol:"save";title:"保存网盘设置";selected:true;onClicked:catalog.post("settings",{drives:globalDrives.value()})}
                         }
                         SectionPane {id:apiPanel;heading:"AI 接口";symbol:"ai";marker:"05  /  DEEPSEEK"
                             Label {text:"接口地址和密钥仅保存在本机。配置后可使用 DeepSeek 识别和 AI 补全。";color:root.dim;font.pixelSize:13}

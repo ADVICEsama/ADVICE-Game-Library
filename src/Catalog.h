@@ -1,5 +1,6 @@
 #pragma once
 #include <QtCore>
+#include "Drives.h"
 #include <QGuiApplication>
 #include "NameOrder.h"
 #include <QClipboard>
@@ -34,6 +35,7 @@ class Catalog final : public QAbstractListModel {
         QString id,name,number,source,keywords,thumb,full,summary,note,remote,website,created;
         QStringList aliases,tags,platforms,previews;
         QVariantList links;
+        QVariantMap download;
         QList<int> facets;
         int serial=0,order=0, tone=0, nameRank=0;
         double rating=-1,aspect=9./16;
@@ -311,7 +313,7 @@ public:
             recents=prefs.value(recordPrefix+"recent").toStringList();
             history=prefs.value(recordPrefix+"history").toStringList();
         }
-        siteDir=site;drives=doc["drives"].toObject().toVariantMap();
+        siteDir=site;drives=storage::normalize(doc["drives"].toObject(),false).toVariantMap();
         drives["shareLogo"]=raw["shareLogo"].toString().left(700000);
         canOnline=doc["onlineCovers"].toBool();
         online=canOnline&&option("online",1);
@@ -362,6 +364,7 @@ public:
             g.remote=remoteUrl(g.remote);for(auto &url:g.previews)url=remoteUrl(url);
             #endif
             g.note=obj["note"].toString();g.summary=obj["summary"].toString();
+            if(obj["download"].toObject().value("custom").toBool())g.download=storage::normalize(obj["download"].toObject(),false).toVariantMap();
             g.website=web(obj["website"].toString());
             QStringList links;
             for(auto l:obj["links"].toArray()){
@@ -417,6 +420,7 @@ public:
         if(online)gallery.append(g.previews);
         gallery.removeDuplicates();
         m.insert("full",full);m.insert("backup",g.full);m.insert("images",gallery);
+        if(!g.download.isEmpty())m.insert("download",g.download);
         m.insert("website",g.website);m.insert("links",g.links);
         m.insert("summary",g.summary);m.insert("note",g.note);m.insert("aliases",g.aliases.join(" · "));
         return m;
