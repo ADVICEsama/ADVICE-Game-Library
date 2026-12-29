@@ -6,6 +6,7 @@ Item {
     required property bool inView
     readonly property real titleOffset:ticker.offset
     property alias sample: thumbImage
+    readonly property alias favoriteButton:starButton
     readonly property bool cover: root.mode===0||root.mode===3
     readonly property bool compact: root.mode===2
     Rectangle {
@@ -82,11 +83,26 @@ Item {
         Action {
             id:starButton;width:32;height:32;anchors.right:parent.right;anchors.rightMargin:8;y:8
             flat:true;color:cell.entry.favorite?root.yellow:"#df202428"
+            visible:!picker.picking
+            enabled:visible
+            activeFocusOnTab:cell.inView
+            onActiveFocusOnTabChanged:if(!activeFocusOnTab&&activeFocus)focus=false
             Accessible.name:cell.entry.favorite?"取消收藏":"加入收藏"
+            Accessible.checkable:true
+            Accessible.checked:!!cell.entry.favorite
+            Keys.onEnterPressed:event=>{if(!event.isAutoRepeat)clicked()}
+            Rectangle {
+                anchors.fill:parent;anchors.margins:-4;visible:starButton.activeFocus
+                color:"transparent";border.width:2;border.color:"#191b19"
+                Rectangle {
+                    anchors.fill:parent;anchors.margins:2;color:"transparent"
+                    border.width:2;border.color:root.yellow
+                }
+            }
             FavoriteStar {id:starIcon;gameKey:cell.entry.id||"";solid:!!cell.entry.favorite;anchors.centerIn:parent;width:18;scale:starButton.iconScale
                 Behavior on scale {ControlEase {down:starButton.pushed;over:starButton.over}}
                 ink:cell.entry.favorite?"#1b1e1b":"white"}
-            onClicked:root.favorite(cell.row,starIcon)
+            onClicked:if(enabled)root.favorite(cell.row,starIcon)
         }
     }
 }

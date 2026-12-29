@@ -94,6 +94,19 @@ public:
 #endif
 
 #include "Reader.h"
+
+// Read once per gesture so an OS preference change takes effect without a restart.
+bool Catalog::systemMotionAllowed() const {
+    if(testing)return true; // Deterministic motion tours on headless runners.
+#ifdef Q_OS_WIN
+    BOOL enabled=TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled;
+#elif defined(Q_OS_ANDROID)
+    return QJniObject::callStaticMethod<jboolean>("android/animation/ValueAnimator","areAnimatorsEnabled","()Z");
+#else
+    return true;
+#endif
+}
 static QFile report;
 static QElapsedTimer clockMs;
 static void record(QtMsgType,const QMessageLogContext &, const QString &msg){

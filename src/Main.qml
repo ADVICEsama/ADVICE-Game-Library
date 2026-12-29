@@ -689,6 +689,8 @@ Window {
         id:detail;anchors.fill:parent;color:Qt.rgba(.055,.067,.082,.565*appear.opacity)
         readonly property alias favoriteButton:favoriteDetail
         readonly property alias shareButton:detailShare
+        readonly property alias previousGame:previousGameButton
+        readonly property alias nextGame:nextGameButton
         readonly property alias transition:appear
         function closeDetail(){appear.leave()}
         readonly property alias contentMotion:turn
@@ -737,8 +739,8 @@ Window {
                         font.pixelSize:sheetBox.dense?29:35;minimumPixelSize:14;fontSizeMode:Text.HorizontalFit;horizontalAlignment:Text.AlignHCenter;color:"#1b211f"}
                 }
             }
-            Action {width:44;height:88;anchors.verticalCenter:parent.verticalCenter;text:"‹";size:38;enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
-            Action {width:44;height:88;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"›";size:38;enabled:root.canNext;onClicked:root.show(root.opened+1)}
+            GameStep {y:Math.round(spread.y+(coverPreview.height-height)/2);onClicked:root.advance(direction);id:previousGameButton;direction:-1;enabled:root.canPrevious}
+            GameStep {y:Math.round(spread.y+(coverPreview.height-height)/2);onClicked:root.advance(direction);id:nextGameButton;direction:1;enabled:root.canNext}
             Item {
                 id:spread
                 transform:ContentTurn {id:turn}
@@ -814,11 +816,11 @@ Window {
                 anchors.bottom:bottomRule.top;anchors.bottomMargin:10
                 Rectangle {width:parent.width;height:1;color:root.line}
                 Column {anchors.verticalCenter:parent.verticalCenter;spacing:1
-                    Label {text:"下载入口";font.bold:true;font.pixelSize:16}
+                    Label {text:"网盘下载";font.bold:true;font.pixelSize:16}
                     Label {text:"DOWNLOAD";font.bold:true;color:root.dim;font.pixelSize:10;font.letterSpacing:1}
                 }
                 DriveLinks {
-                    id:detailDrives;x:100;width:parent.width-100;anchors.verticalCenter:parent.verticalCenter
+                    id:detailDrives;detailStyle:true;x:100;width:parent.width-100;anchors.verticalCenter:parent.verticalCenter
                     group:root.game.download||catalog.drives;copyLink:true
                 }
             }
@@ -827,7 +829,6 @@ Window {
                 id:button
                 readonly property alias mark:starIcon
                 required property string symbol
-                property bool primary:false
                 width:Math.floor((parent.width-4*parent.spacing)/5);height:48
                 hoverEnabled:true;focusPolicy:Qt.StrongFocus
                 HoverHandler {cursorShape:Qt.PointingHandCursor}
@@ -842,7 +843,7 @@ Window {
                     }
                     Rectangle {
                         anchors.fill:parent;radius:height/2
-                        color:button.primary?(button.down?"#ecdc00":root.yellow):button.down?"#323532":button.hovered?"#393d39":"#484b46"
+                        color:button.down?"#323532":button.hovered?"#393d39":"#484b46"
                         border.width:1;border.color:button.visualFocus||button.hovered?root.ink:"transparent"
                         Rectangle {anchors.fill:parent;anchors.margins:2;radius:height/2;color:"transparent";border.color:"#29ffffff"}
                         Image {
@@ -855,21 +856,21 @@ Window {
                                 xScale:!button.animate?1:button.down?1.11:button.over?1.065:1
                                 Behavior on xScale {ControlEase {over:button.over;down:button.down}}
                             }
-                            source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="132" height="44" viewBox="0 0 132 44"><g stroke="'+(button.primary?"#655f08":"#ffffff")+'" fill="none" stroke-width=".85"><path d="M6 1c14 9 9 21 20 27s16 4 23 15M17 1c15 13 4 20 25 25s11 13 26 16M32 1c5 16 5 15 19 21s8 15 28 21M42 1c4 19 19 9 26 26s19 10 26 16M57 1c7 12 18 3 20 23s16 7 28 18M67 1c23 4 17 15 22 22s18 4 23 17M85 1c11 4 7 12 15 18s17 6 19 15M98 1c3 10 24 11 28 23"/></g></svg>')
+                            source:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="132" height="44" viewBox="0 0 132 44"><g stroke="#ffffff" fill="none" stroke-width=".85"><path d="M6 1c14 9 9 21 20 27s16 4 23 15M17 1c15 13 4 20 25 25s11 13 26 16M32 1c5 16 5 15 19 21s8 15 28 21M42 1c4 19 19 9 26 26s19 10 26 16M57 1c7 12 18 3 20 23s16 7 28 18M67 1c23 4 17 15 22 22s18 4 23 17M85 1c11 4 7 12 15 18s17 6 19 15M98 1c3 10 24 11 28 23"/></g></svg>')
                         }
                     }
                 }
                 contentItem:Item {
                     Label {anchors.centerIn:parent;text:button.text;font.bold:true;font.pixelSize:sheetBox.width<990?14:16
-                        color:button.primary?"#202622":"#f2f2ec"}
-                    Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:28;height:28;radius:14
+                        color:"#f2f2ec"}
+                    Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:28;height:width;radius:width/2
                         id:badge
                         scale:!button.animate?1:button.down?.86:button.over?1.08:1
                         opacity:button.down?.72:1
                         Behavior on scale {ControlEase {over:button.over;down:button.down}}
                         Behavior on opacity {ControlEase {over:button.over;down:button.down}}
-                        color:button.primary?"#353b11":"#f2f2ec"
-                        Glyph {visible:button.symbol!=="star";anchors.centerIn:parent;symbol:button.symbol;ink:button.primary?root.yellow:"#484b46";width:22;weight:3.2}
+                        color:"#f2f2ec"
+                        Glyph {visible:button.symbol!=="star";anchors.centerIn:parent;symbol:button.symbol;ink:"#484b46";width:22;weight:3.2}
                         FavoriteStar {id:starIcon;visible:button.symbol==="star";anchors.centerIn:parent;gameKey:root.game.id||"";ink:"#484b46";width:21;weight:2.5;solid:!!root.game.favorite}
                     }
                 }
@@ -880,7 +881,7 @@ Window {
                 DetailButton {symbol:"copy";text:"复制名称";onClicked:root.copy(root.game.name)}
                 DetailButton {symbol:"search";text:"搜索作品";onClicked:catalog.search(root.game.name,root.engine)}
                 DetailButton {symbol:"share";text:"复制分享";onClicked:root.copy("#"+root.game.number+" "+root.game.name)}
-                DetailButton {id:detailShare;symbol:"export";text:"分享图片";primary:true;onClicked:poster.show(root.game,catalog.drives)}
+                ShareAction {id:detailShare;width:favoriteDetail.width;text:"分享图片";textSize:sheetBox.width<990?14:16;onClicked:poster.show(root.game,catalog.drives)}
             }
         }
     }
@@ -1039,6 +1040,29 @@ Window {
                 }
                 ++step;return
             }
+            if(Qt.application.arguments.includes("--favorite-keys")){
+                const star=grid.itemAtIndex(0)?.favoriteButton
+                if(!star||!star.activeFocusOnTab){Qt.exit(181);return}
+                if(step===0){
+                    star.forceActiveFocus(Qt.TabFocusReason)
+                    designProbe.key(root,Qt.Key_Tab)
+                    if(star.activeFocus){Qt.exit(182);return}
+                    designProbe.key(root,Qt.Key_Backtab,Qt.ShiftModifier)
+                    if(!star.activeFocus){Qt.exit(183);return}
+                    for(const key of [Qt.Key_Space,Qt.Key_Return,Qt.Key_Enter]){
+                        const saved=catalog.tile(0).favorite
+                        designProbe.key(root,key,key===Qt.Key_Enter?Qt.KeypadModifier:0)
+                        if(root.opened>=0||catalog.tile(0).favorite===saved){Qt.exit(184);return}
+                    }
+                    picker.picking=true
+                }else{
+                    const saved=catalog.tile(0).favorite
+                    designProbe.key(root,Qt.Key_Space)
+                    if(star.enabled||star.activeFocus||catalog.tile(0).favorite!==saved){Qt.exit(185);return}
+                    console.log("PASS favorite keyboard, focus traversal and batch isolation");Qt.quit()
+                }
+                ++step;return
+            }
             if(Qt.application.arguments.includes("--hover-tour")){
                 const t=grid.itemAtIndex(0)
                 if(step===0){root.changeMode(1)}
@@ -1141,8 +1165,10 @@ Window {
             if(Qt.application.arguments.includes("--turn-tour")){
                 if(step===0)root.show(0)
                 if(step===1||step===2){
-                    root.show(step===1?1:0)
                     const pane=details.item
+                    if(step===1&&pane.previousGame.enabled){Qt.exit(228);return}
+                    designProbe.send(step===1?pane.nextGame:pane.previousGame)
+                    if(root.opened!==(step===1?1:0)){Qt.exit(229);return}
                     if(pane.transition.opacity!==1||pane.contentMotion.x*(step===1?1:-1)<=0){Qt.exit(226);return}
                 }
                 if(step===3){
@@ -1200,15 +1226,19 @@ Window {
                     if(root.lite||root.motionMode!==0){console.log("unexpected defaults",root.lite,root.motionMode);Qt.exit(215);return}
                     root.show(0)
                 }
-                if(step===1)designProbe.send(details.item.favoriteButton,0)
-                if(step===2){
+                if(step===1){
+                    designProbe.send(details.item.favoriteButton,0)
                     if(!root.game.favorite||!burst.active||!burst.item){Qt.exit(216);return}
-                    shot(93)
                 }
-                if(step===7){
+                if(step===2){
                     if(burst.active){Qt.exit(217);return}
                     designProbe.send(details.item.favoriteButton,0)
                     if(root.game.favorite||burst.active){Qt.exit(218);return}
+                    catalog.motion=1
+                    designProbe.send(details.item.favoriteButton,0)
+                    if(!root.game.favorite||!burst.active||burst.item.full){Qt.exit(220);return}
+                    designProbe.send(details.item.favoriteButton,0)
+                    if(root.game.favorite||burst.active){Qt.exit(221);return}
                     catalog.motion=2
                     designProbe.send(details.item.favoriteButton,0)
                     if(!root.game.favorite||burst.active){Qt.exit(219);return}

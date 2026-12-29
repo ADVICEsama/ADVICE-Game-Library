@@ -194,6 +194,7 @@ public:
     bool dark()const{return m_dark;}
     bool simple()const{return m_motion!=0;}
     int motion()const{return m_motion;}
+    Q_INVOKABLE bool systemMotionAllowed() const;
     int total()const{return matches.size();}
     int pageSize()const{return perPage;}
     void setMobile(){mobileLayout=true;perPage=24;}

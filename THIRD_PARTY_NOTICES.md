@@ -11,6 +11,18 @@
 | 项目图形 | 应用图标使用项目方提供的粉发头像。分享图使用项目方提供的横版 SVG 渲染出的 PNG，不包含 SVG 内嵌的字体文件。地形纹理、图标路径与分类模板来自旧工程，正式发布前逐项确认来源与授权。 |
 | QR Code generator | Project Nayuki，MIT 许可。原文如下。 |
 
+## 游戏详情页的网盘标志
+
+下列站点图标仅用于标识用户配置的下载服务，权利归各自权利人。悬停或聚焦时使用原色，默认由程序渲染单色。ICO 文件选取图层转存 PNG。以下来源记录不代表品牌方授权或背书。
+
+- [夸克网盘](https://pan.quark.cn/) [图标](https://image.quark.cn/s/uae/g/3o/broccoli/resource/202602/f6439020-13b4-11f1-9342-3944993de2f6.png)
+- [UC 网盘](https://drive.uc.cn/) [图标](https://drive.uc.cn/favicon.ico)
+- [百度网盘](https://pan.baidu.com/) [图标](https://nd-static.bdstatic.com/m-static/wp-brand/favicon.ico)
+- [MEGA](https://mega.io/) [图标](https://mega.io/wp-content/uploads/logo-mega-150x150.png)
+- [蓝奏云](https://www.lanzouo.com/) [图标](https://assets.bakstotre.com/assets/favicon.ico)
+
+## QR Code generator
+
 QR Code generator library (C++)
 
 Copyright (c) Project Nayuki. (MIT License)

@@ -494,6 +494,28 @@ Window {
         property int step:0
         function shot(n){if(!designProbe.shot(root,n))Qt.exit(101)}
         onTriggered:{
+            if(Qt.application.arguments.includes("--detail-tour")){
+                const sheet=sheetLoader.item
+                if(step===0){root.width=390;root.height=844;catalog.dark=false;root.show(0)}
+                if(step===1){
+                    if(!sheet||sheet.previousGame.enabled||sheet.nextGame.width<48){Qt.exit(230);return}
+                    shot(81);designProbe.send(sheet.nextGame)
+                }
+                if(step===2){
+                    if(root.opened!==1||root.zoom){Qt.exit(231);return}
+                    designProbe.send(sheet.previousGame)
+                    root.width=320;root.height=720;catalog.dark=true
+                }
+                if(step===3){
+                    if(root.opened!==0||sheet.shareButton.width<150||sheet.shareButton.height<48){Qt.exit(232);return}
+                    shot(82);root.width=730;root.height=740
+                }
+                if(step===4){
+                    shot(83);console.log("PASS touch targets, next/previous game, narrow and wide detail")
+                    Qt.quit()
+                }
+                ++step;return
+            }
             if(Qt.application.arguments.includes("--reverse-tour")){
                 if(step===0){
                     root.show(1)
@@ -537,15 +559,19 @@ Window {
                     if(root.lite||root.motionMode!==0){console.log("unexpected defaults",root.lite,root.motionMode);Qt.exit(215);return}
                     root.show(0)
                 }
-                if(step===1)designProbe.send(sheetLoader.item.favoriteButton,0)
-                if(step===2){
+                if(step===1){
+                    designProbe.send(sheetLoader.item.favoriteButton,0)
                     if(!root.game.favorite||!burst.active||!burst.item){Qt.exit(216);return}
-                    shot(94)
                 }
-                if(step===7){
+                if(step===2){
                     if(burst.active){Qt.exit(217);return}
                     designProbe.send(sheetLoader.item.favoriteButton,0)
                     if(root.game.favorite||burst.active){Qt.exit(218);return}
+                    catalog.motion=1
+                    designProbe.send(sheetLoader.item.favoriteButton,0)
+                    if(!root.game.favorite||!burst.active||burst.item.full){Qt.exit(220);return}
+                    designProbe.send(sheetLoader.item.favoriteButton,0)
+                    if(root.game.favorite||burst.active){Qt.exit(221);return}
                     catalog.motion=2
                     designProbe.send(sheetLoader.item.favoriteButton,0)
                     if(!root.game.favorite||burst.active){Qt.exit(219);return}

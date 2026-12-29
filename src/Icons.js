@@ -1,4 +1,5 @@
 var paths={
+    chevronL:'M15.5 4.5 8 12l7.5 7.5',chevronR:'M8.5 4.5 16 12l-7.5 7.5',
     leave:'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
     person:'M12 3a4.3 4.3 0 1 0 .01 0M4 21v-2a8 5 0 0 1 16 0v2z',
     prev:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',

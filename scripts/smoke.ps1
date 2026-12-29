@@ -46,6 +46,9 @@ Invoke-ViewerTest $viewer @('--bench','--site',"$workspace/libs/Demo/site",'--qa
 Invoke-ViewerTest $viewer @('--bench','--qa-consent',$pack,'--qa-drop')
 Invoke-ViewerTest $viewer @('--bench','--qa-local',$pack)
 Invoke-ViewerTest $viewer @('--bench','--mobile','--qa-edit',$pack)
+Invoke-ViewerTest $viewer @('--bench','--favorite-keys','--design','--site',"$workspace/libs/Demo/site")
+Invoke-ViewerTest $viewer @('--bench','--design','--turn-tour','--site',"$workspace/libs/Demo/site")
+Invoke-ViewerTest $viewer @('--bench','--design','--mobile','--detail-tour','--site',"$workspace/libs/Demo/site")
 foreach($tour in '--menu-tour','--motion-tour','--profile-tour','--reverse-tour'){
     $options=@('--bench',$tour,'--design','--site',"$workspace/libs/Demo/site")
     if($tour -in '--menu-tour','--motion-tour'){Invoke-ViewerTest $viewer $options}

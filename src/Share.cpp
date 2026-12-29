@@ -74,6 +74,25 @@ public:
     PosterPreview():QQuickImageProvider(Image){}
     void set(QImage value){QWriteLocker guard(&lock);picture=std::move(value);}
     QImage requestImage(const QString &key,QSize *size,const QSize &wanted) override {
+        // Desktop detail icons use the same site artwork for both themes.
+        if(key.startsWith("drive/")){
+            const auto id=key.section('/',1,1);
+            if(id!="quark"&&id!="uc"&&id!="baidu"&&id!="lanzou"&&id!="mega")return {};
+            QImage mark(":/drives/"+id+".png");
+            const QColor ink(key.endsWith("/dark")?"#f2f3ed":"#20241f");
+            mark=mark.convertToFormat(QImage::Format_ARGB32);
+            for(int y=0;y<mark.height();++y){
+                auto *line=reinterpret_cast<QRgb *>(mark.scanLine(y));
+                for(int x=0;x<mark.width();++x){
+                    // Remove white favicon backgrounds while preserving transparent edges.
+                    const auto p=line[x];
+                    const int coverage=255-qMin(qRed(p),qMin(qGreen(p),qBlue(p)));
+                    line[x]=qRgba(ink.red(),ink.green(),ink.blue(),qAlpha(p)*coverage/255);
+                }
+            }
+            if(size)*size=mark.size();
+            return mark;
+        }
         if(key.startsWith("wordmark-")){
             auto mark=wordmark(key.endsWith("dark"));
             if(size)*size=mark.size();

@@ -6,6 +6,8 @@ Rectangle {
     readonly property alias navigation:phoneTabs
     readonly property alias lastPage:lastButton
     readonly property alias shareButton:directShare
+    readonly property alias previousGame:prevGame
+    readonly property alias nextGame:nextGameButton
     readonly property alias previewButton:previewShare
     readonly property bool swiping:touch.tracking||handoff.running
     readonly property bool settling:recover.running||rebound.running
@@ -177,12 +179,14 @@ Rectangle {
                         }
                     }
                     Item {width:parent.width;height:root.game.full?Math.min(265,width*.57):92
-                        Image {id:coverPreview;x:38;width:parent.width-76;height:parent.height;source:root.game.images?(root.game.images[root.slide]||""):"";fillMode:Image.PreserveAspectFit;sourceSize.width:720;asynchronous:true}
+                        Image {id:coverPreview;x:48;width:parent.width-96;height:parent.height;source:root.game.images?(root.game.images[root.slide]||""):"";fillMode:Image.PreserveAspectFit;sourceSize.width:720;asynchronous:true}
                         Image {id:posterFallback;anchors.fill:coverPreview;source:coverPreview.status!==Image.Ready&&root.slide===0&&root.game.backup!==root.game.full?(root.game.backup||""):"";asynchronous:true;sourceSize.width:720;fillMode:Image.PreserveAspectFit}
                         Label {visible:!root.game.full||(coverPreview.status===Image.Error&&posterFallback.status!==Image.Ready);anchors.centerIn:parent;text:root.game.full?"预览图无法加载":"暂无封面"}
                         Item {anchors.fill:coverPreview;TapHandler {enabled:!!root.game.full;gesturePolicy:TapHandler.DragThreshold;onTapped:root.zoom=true}}
-                        Action {text:"‹";size:26;height:72;width:34;anchors.verticalCenter:parent.verticalCenter;enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
-                        Action {text:"›";size:26;height:72;width:34;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;enabled:root.canNext;onClicked:root.show(root.opened+1)}
+                        GameStep {id:prevGame;direction:-1;width:48;height:Math.min(92,parent.height);anchors.verticalCenter:parent.verticalCenter
+                            enabled:root.canPrevious;onClicked:root.show(root.opened-1)}
+                        GameStep {id:nextGameButton;direction:1;width:48;height:Math.min(92,parent.height);anchors.verticalCenter:parent.verticalCenter
+                            enabled:root.canNext;onClicked:root.show(root.opened+1)}
                     }
                     Row {visible:!!root.game.images&&root.game.images.length>1;anchors.horizontalCenter:parent.horizontalCenter;spacing:10
                         Action {text:"上一张";enabled:root.multipleImages||root.canPrevious;onClicked:root.picture(-1)}
@@ -190,14 +194,18 @@ Rectangle {
                         Action {text:"下一张";enabled:root.multipleImages||root.canNext;onClicked:root.picture(1)}
                     }
                     Label {width:parent.width;wrapMode:Text.Wrap;text:(root.game.platform||"")+"   "+(root.game.id||"")+"   "+(root.game.rating>=0?"★ "+root.game.rating:"")+"   "+(root.game.tags||"");color:root.dim}
-                    Rectangle {visible:gameLinks.visible;width:parent.width;height:29;color:root.yellow
-                        Label {x:10;height:parent.height;text:"下载入口   /   DOWNLOAD";font.bold:true;color:"#202622";font.pixelSize:13}
+                    Item {visible:gameLinks.visible;width:parent.width;height:26
+                        Label {id:downloadTitle;height:parent.height;text:"网盘下载   /   DOWNLOAD";font.bold:true;font.pixelSize:13}
+                        Rectangle {x:downloadTitle.width+12;width:parent.width-x;height:1;color:root.line;anchors.verticalCenter:parent.verticalCenter}
                     }
-                    DriveLinks {id:gameLinks;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
-                    Row {spacing:6
-                        Command {id:directShare;symbol:"share";title:"分享到其他应用";pill:true;size:13;extent:17;gap:5;height:46
-                            width:body.width-previewShare.width-6;selected:true;onClicked:poster.shareNow(root.game,catalog.drives)}
-                        Command {id:previewShare;pill:true;symbol:"save";title:"预览与保存";size:12;extent:15;gap:4;height:46
+                    DriveLinks {id:gameLinks;detailStyle:true;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
+                    Row {spacing:8;anchors.horizontalCenter:parent.horizontalCenter
+                        ShareAction {
+                            id:directShare;text:width<210?"分享图片":"分享到其他应用";textSize:14
+                            Accessible.name:"分享图片到其他应用"
+                            width:body.width-previewShare.width-12;onClicked:poster.shareNow(root.game,catalog.drives)
+                        }
+                        Command {id:previewShare;pill:true;symbol:"save";title:"预览与保存";size:12;extent:15;gap:4;height:48
                             width:Math.min(116,Math.floor(body.width*.40));onClicked:poster.show(root.game,catalog.drives)}
                     }
                     Row {spacing:4
