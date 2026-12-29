@@ -7,20 +7,83 @@ Flow {
     property bool copyLink:false
     property bool compact:false
     property bool detailStyle:false
+    property bool stacked:false
     readonly property var rows:group?.entries||[]
     readonly property int items:rows.length+(group?.code?1:0)
     readonly property int columns:Math.max(1,Math.min(compact?rows.length:items,compact?3:width>=630?4:width>=460?3:2))
     spacing:0
     visible:items>0
+    component BrandMark: Image {
+        required property string provider
+        required property bool highlighted
+        width:provider==="quark"||provider==="baidu"?24:18
+        height:width
+        mipmap:true
+        source:!visible?"":highlighted?"qrc:/drives/"+provider+".png":
+            "image://poster/drive/"+provider+(catalog.dark?"/dark":"/light")
+    }
+    function branded(provider){
+        return ["quark","uc","baidu","mega","lanzou"].includes(provider)
+    }
+    // A phone row fits three mirrors and a code without a second set of copy buttons.
     Repeater {
-        model:list.items
+        model:list.stacked?list.items:0
+        Basic.AbstractButton {
+            id:tile
+            required property int index
+            readonly property var entry:list.rows[index]
+            readonly property int across:Math.max(1,Math.min(list.items,4,Math.floor(list.width/64)))
+            readonly property bool hasMark:!!entry&&list.branded(entry.provider)
+            readonly property string copyValue:entry?entry.url:list.group?.code||""
+            property bool copied:false
+            width:Math.floor(list.width/across);height:56
+            focusPolicy:Qt.StrongFocus
+            Accessible.name:entry?"打开 "+entry.name+" "+(entry.id||""):"复制解压码"
+            Accessible.description:entry?"长按复制链接":""
+            background:Rectangle {
+                color:tile.down||tile.visualFocus?root.hover:"transparent"
+            }
+            contentItem:Column {
+                spacing:2;topPadding:5
+                Item {
+                    width:parent.width;height:25
+                    BrandMark {
+                        anchors.centerIn:parent;visible:tile.hasMark
+                        provider:tile.entry?.provider||"other";highlighted:tile.down||tile.visualFocus
+                    }
+                    DriveIcon {visible:!!tile.entry&&!tile.hasMark;anchors.centerIn:parent}
+                    Label {
+                        visible:!tile.entry;anchors.centerIn:parent;text:"解压码"
+                        color:root.dim;font.pixelSize:12
+                    }
+                }
+                Label {
+                    width:parent.width;height:20;horizontalAlignment:Text.AlignHCenter
+                    text:tile.entry?tile.entry.name:tile.copyValue
+                    font.pixelSize:13;font.bold:true
+                }
+            }
+            onPressed:copied=false
+            onPressAndHold:{copied=true;root.copy(copyValue)}
+            onClicked:{
+                if(copied)return
+                if(entry)catalog.openLink(entry.url)
+                else root.copy(copyValue)
+            }
+            Keys.onPressed:event=>{
+                if(event.matches(StandardKey.Copy)){root.copy(copyValue);event.accepted=true}
+            }
+        }
+    }
+    Repeater {
+        model:list.stacked?0:list.items
         Item {
             id:cell;required property int index
             readonly property var entry:list.rows[index]
             readonly property bool customId:!!entry?.id&&entry.id!==entry.provider
             readonly property bool codeOnly:!entry
             readonly property bool narrow:list.compact||width<160
-            readonly property bool branded:list.detailStyle&&["quark","uc","baidu","mega","lanzou"].includes(entry?.provider)
+            readonly property bool branded:list.detailStyle&&list.branded(entry?.provider)
             readonly property int inset:list.detailStyle&&!codeOnly?Math.max(2,Math.floor((width-184)/2)):list.compact?2:6
             width:list.compact&&codeOnly?list.width:Math.floor(list.width/list.columns)
             height:list.compact?34:52
@@ -37,12 +100,9 @@ Flow {
                 Accessible.name:cell.entry?"打开 "+cell.entry.name+" "+cell.entry.id:"复制解压码"
                 Row {
                     visible:!!cell.entry;anchors.centerIn:parent;spacing:cell.narrow?4:list.detailStyle?8:10
-                    Image {
-                        visible:cell.branded
-                        width:cell.entry?.provider==="quark"||cell.entry?.provider==="baidu"?24:18; height:width;anchors.verticalCenter:parent.verticalCenter
-                        source:!cell.branded?"":openButton.over?"qrc:/drives/"+cell.entry.provider+".png":
-                            "image://poster/drive/"+cell.entry.provider+(catalog.dark?"/dark":"/light")
-                        mipmap:true
+                    BrandMark {
+                        visible:cell.branded;anchors.verticalCenter:parent.verticalCenter
+                        provider:cell.entry?.provider||"other";highlighted:openButton.over
                     }
                     DriveIcon {visible:!cell.branded;width:list.compact?17:cell.narrow||list.detailStyle?20:26;height:width;provider:cell.entry?.provider||"other";anchors.verticalCenter:parent.verticalCenter}
                     Column {

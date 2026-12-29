@@ -5,6 +5,7 @@ Rectangle {
     readonly property alias favoriteButton:sheetStar
     readonly property alias navigation:phoneTabs
     readonly property alias lastPage:lastButton
+    readonly property alias driveBar:gameLinks
     readonly property alias shareButton:directShare
     readonly property alias previousGame:prevGame
     readonly property alias nextGame:nextGameButton
@@ -153,7 +154,7 @@ Rectangle {
                     }
                 }
                 Column {id:drives;visible:root.panel===2;spacing:7;width:parent.width
-                    DriveLinks {width:body.width;group:root.showDrives?catalog.drives:{}}
+                    DriveLinks {stacked:!root.wide;width:body.width;group:root.showDrives?catalog.drives:{}}
                 }
                 Column {visible:root.panel===2&&root.groups.length>0;spacing:9;width:parent.width
                     Label {text:"复制群号搜索加入，或扫描下方可用的二维码";height:26;anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:13}
@@ -194,11 +195,11 @@ Rectangle {
                         Action {text:"下一张";enabled:root.multipleImages||root.canNext;onClicked:root.picture(1)}
                     }
                     Label {width:parent.width;wrapMode:Text.Wrap;text:(root.game.platform||"")+"   "+(root.game.id||"")+"   "+(root.game.rating>=0?"★ "+root.game.rating:"")+"   "+(root.game.tags||"");color:root.dim}
-                    Item {visible:gameLinks.visible;width:parent.width;height:26
+                    Item {visible:gameLinks.visible&&!gameLinks.stacked;width:parent.width;height:26
                         Label {id:downloadTitle;height:parent.height;text:"网盘下载   /   DOWNLOAD";font.bold:true;font.pixelSize:13}
                         Rectangle {x:downloadTitle.width+12;width:parent.width-x;height:1;color:root.line;anchors.verticalCenter:parent.verticalCenter}
                     }
-                    DriveLinks {id:gameLinks;detailStyle:true;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
+                    DriveLinks {id:gameLinks;stacked:!root.wide;detailStyle:true;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
                     Row {spacing:8;anchors.horizontalCenter:parent.horizontalCenter
                         ShareAction {
                             id:directShare;text:width<210?"分享图片":"分享到其他应用";textSize:14

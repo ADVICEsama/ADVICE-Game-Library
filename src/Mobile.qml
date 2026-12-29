@@ -508,9 +508,12 @@ Window {
                 }
                 if(step===3){
                     if(root.opened!==0||sheet.shareButton.width<150||sheet.shareButton.height<48){Qt.exit(232);return}
+                    const bar=sheet.driveBar
+                    if(!bar.stacked||(bar.items>0&&bar.items<=4&&bar.implicitHeight!==56)){Qt.exit(233);return}
                     shot(82);root.width=730;root.height=740
                 }
                 if(step===4){
+                    if(sheet.driveBar.stacked){Qt.exit(234);return}
                     shot(83);console.log("PASS touch targets, next/previous game, narrow and wide detail")
                     Qt.quit()
                 }
