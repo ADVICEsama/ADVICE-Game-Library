@@ -104,6 +104,25 @@ public final class ViewerActivity extends QtActivity {
     private void status(String text){
         runOnUiThread(()->android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_SHORT).show());
     }
+    public static boolean openDrive(String link,String packageName){
+        ViewerActivity act=current;
+        if(act==null||act.isFinishing()||act.isDestroyed())return false;
+        android.net.Uri uri=android.net.Uri.parse(link);
+        act.runOnUiThread(()->{
+            Intent view=new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE);
+            try{
+                act.startActivity(view.setPackage(packageName));
+            }catch(android.content.ActivityNotFoundException|SecurityException unavailable){
+                // Retry the original share URL without restricting it to one app.
+                try{
+                    act.startActivity(view.setPackage(null));
+                }catch(android.content.ActivityNotFoundException|SecurityException noHandler){
+                    act.status("未能打开网盘，请复制链接后重试");
+                }
+            }
+        });
+        return true;
+    }
     public static String posterCache(){
         ViewerActivity act=current;
         return act==null?"":act.getCacheDir().getAbsolutePath();

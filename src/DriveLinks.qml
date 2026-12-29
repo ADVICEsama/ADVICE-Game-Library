@@ -67,7 +67,7 @@ Flow {
             onPressAndHold:{copied=true;root.copy(copyValue)}
             onClicked:{
                 if(copied)return
-                if(entry)catalog.openLink(entry.url)
+                if(entry)catalog.openDrive(entry.url)
                 else root.copy(copyValue)
             }
             Keys.onPressed:event=>{
@@ -128,7 +128,7 @@ Flow {
                     delay:500
                     text:cell.entry?"打开 "+cell.entry.name+"  /  "+cell.entry.id:"复制解压码 "+(list.group?.code||"")
                 }
-                onClicked:if(!cell.entry)root.copy(list.group.code);else catalog.openLink(cell.entry.url)
+                onClicked:if(!cell.entry)root.copy(list.group.code);else catalog.openDrive(cell.entry.url)
             }
             Command {
                 id:copyButton;visible:list.copyLink&&!!cell.entry;symbol:"copy";hint:"复制"+(cell.entry?.name||"")+"链接"

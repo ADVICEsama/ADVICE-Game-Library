@@ -13,6 +13,16 @@ inline QString provider(const QString &host){
     if(lanzou.match(h).hasMatch())return "lanzou";
     return "other";
 }
+// The destination is derived from the URL, never from an editable mirror name or ID.
+inline QString androidPackage(const QUrl &url){
+    if(!url.isValid()||url.scheme()!="https"||!url.userInfo().isEmpty()||url.port(443)!=443)return {};
+    const auto type=provider(url.host());
+    if(type=="quark")return "com.quark.browser";
+    if(type=="uc")return "com.UCMobile";
+    if(type=="baidu")return "com.baidu.netdisk";
+    if(type=="mega")return "mega.privacy.android.app";
+    return {};
+}
 inline QJsonObject normalize(const QJsonObject &raw,bool strict=true){
     const auto reject=[strict](const QString &s){if(strict)throw s;};
     const auto code=raw.value("code").toString().trimmed();

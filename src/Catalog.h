@@ -480,6 +480,19 @@ public:
     Q_INVOKABLE int flowBuffer()const{return maxTile;}
     Q_INVOKABLE void copy(const QString &s){if(!testing)QGuiApplication::clipboard()->setText(s);}
     Q_INVOKABLE void openLink(QString s){if(!testing&&!web(s).isEmpty())QDesktopServices::openUrl(QUrl(web(s)));}
+    Q_INVOKABLE void openDrive(const QString &s){
+        if(testing)return;
+        const QUrl url(s.trimmed(),QUrl::StrictMode);
+        if(!url.isValid()||url.scheme()!="https"||url.host().isEmpty()||!url.userInfo().isEmpty())return;
+#ifdef Q_OS_ANDROID
+        const auto package=storage::androidPackage(url);
+        if(!package.isEmpty()&&QJniObject::callStaticMethod<jboolean>(
+            "cn/maomao/library/viewer/ViewerActivity","openDrive","(Ljava/lang/String;Ljava/lang/String;)Z",
+            QJniObject::fromString(url.toString(QUrl::FullyEncoded)).object<jstring>(),
+            QJniObject::fromString(package).object<jstring>()))return;
+#endif
+        QDesktopServices::openUrl(url);
+    }
     Q_INVOKABLE void search(QString s,int engine){
         static const QStringList urls={"https://www.google.com/search?q=","https://www.bing.com/search?q=","https://www.baidu.com/s?wd="};
         openLink(urls.value(engine)+QUrl::toPercentEncoding(s));

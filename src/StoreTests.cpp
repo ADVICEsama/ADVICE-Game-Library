@@ -57,6 +57,13 @@ static void runChecks(){
     try{storage::normalize(Obj{{"entries",Arr{mirror,alt}}});throw 2;}catch(const QString&){}
     try{storage::normalize(Obj{{"entries",Arr{Obj{{"url","file:///test"}}}}});throw 2;}catch(const QString&){}
     require(storage::provider("sub.lanzoux.com")=="lanzou"&&storage::provider("pan.quark.cn.example.org")=="other","provider matches");
+    require(storage::androidPackage(QUrl("https://pan.quark.cn/"))=="com.quark.browser"
+        &&storage::androidPackage(QUrl("https://drive.uc.cn/?public=1"))=="com.UCMobile"
+        &&storage::androidPackage(QUrl("https://pan.baidu.com/?pwd=test"))=="com.baidu.netdisk"
+        &&storage::androidPackage(QUrl("https://mega.nz/file/demo#key"))=="mega.privacy.android.app","Android drive apps");
+    for(auto link:{"https://pan.quark.cn.example.org/s/demo","https://pan.baidu.com@other.test/",
+                   "http://drive.uc.cn/","https://mega.nz:8443/","https://sub.lanzoux.com/test","https://example.org/"})
+        require(storage::androidPackage(QUrl(link)).isEmpty(),"no forced app for other links");
 
     Obj entry{{"name","QA entry"},{"links",Arr{Obj{{"title","test"},{"url","https://links.invalid/page"}}}},{"legacyId","0046"},{"note","private-canary"},{"summary","first\n\nsecond"},
         {"publicReview","public review"},{"recommended",true},{"platform","both"},

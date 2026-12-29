@@ -195,11 +195,36 @@ Rectangle {
                         Action {text:"下一张";enabled:root.multipleImages||root.canNext;onClicked:root.picture(1)}
                     }
                     Label {width:parent.width;wrapMode:Text.Wrap;text:(root.game.platform||"")+"   "+(root.game.id||"")+"   "+(root.game.rating>=0?"★ "+root.game.rating:"")+"   "+(root.game.tags||"");color:root.dim}
-                    Item {visible:gameLinks.visible&&!gameLinks.stacked;width:parent.width;height:26
+                    Item {
+                        visible:!gameLinks.stacked&&(gameLinks.items>0||!!codeButton.code)
+                        width:parent.width;height:codeButton.code?44:26
                         Label {id:downloadTitle;height:parent.height;text:"网盘下载   /   DOWNLOAD";font.bold:true;font.pixelSize:13}
-                        Rectangle {x:downloadTitle.width+12;width:parent.width-x;height:1;color:root.line;anchors.verticalCenter:parent.verticalCenter}
+                        Rectangle {
+                            x:downloadTitle.width+12;height:1;color:root.line;anchors.verticalCenter:parent.verticalCenter
+                            width:Math.max(0,(codeButton.visible?codeButton.x-6:parent.width)-x)
+                        }
+                        Action {
+                            id:codeButton
+                            readonly property string code:gameLinks.downloads?.code||""
+                            visible:!!code;flat:true;anchors.right:parent.right;height:parent.height
+                            width:Math.max(0,Math.min(parent.width-downloadTitle.width-24,codeValue.x+codeValue.implicitWidth+copyMark.width+16))
+                            Accessible.name:"复制解压码 "+code
+                            border.width:activeFocus?1:0
+                            border.color:root.ink
+                            Label {id:codeLabel;x:8;height:parent.height;text:"解压码";font.pixelSize:13;color:root.dim}
+                            Label {
+                                id:codeValue;x:codeLabel.x+codeLabel.width+8;width:Math.max(0,copyMark.x-x-8);height:parent.height
+                                text:codeButton.code;font.bold:true;font.pixelSize:15;elide:Text.ElideMiddle
+                            }
+                            Glyph {id:copyMark;symbol:"copy";width:16;anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter}
+                            onClicked:root.copy(code)
+                        }
                     }
-                    DriveLinks {id:gameLinks;stacked:!root.wide;detailStyle:true;width:body.width;group:root.game.download||catalog.drives;copyLink:true}
+                    DriveLinks {
+                        id:gameLinks;stacked:!root.wide;detailStyle:true;width:body.width;copyLink:true
+                        readonly property var downloads:root.game.download||catalog.drives
+                        group:stacked?downloads:({entries:downloads?.entries||[]})
+                    }
                     Row {spacing:8;anchors.horizontalCenter:parent.horizontalCenter
                         ShareAction {
                             id:directShare;text:width<210?"分享图片":"分享到其他应用";textSize:14
