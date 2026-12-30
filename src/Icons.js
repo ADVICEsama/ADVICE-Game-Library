@@ -1,4 +1,11 @@
 var paths={
+    packKey:'M15 3a6 6 0 1 1-2 11.6L10 18H7v3H3v-4l6.5-6.5A6 6 0 0 1 15 3ZM17 7.5v1',
+    packEye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
+    packBox:'M3 7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+    packFile:'M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6',
+    packSwap:'M4 8h16l-4-4M20 16H4l4 4',
+    packSafe:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6',
+    packLock:'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
     chevronL:'M15.5 4.5 8 12l7.5 7.5',chevronR:'M8.5 4.5 16 12l-7.5 7.5',
     leave:'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
     person:'M12 3a4.3 4.3 0 1 0 .01 0M4 21v-2a8 5 0 0 1 16 0v2z',

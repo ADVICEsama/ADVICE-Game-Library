@@ -65,7 +65,7 @@ Rectangle {
                     Column {visible:!gate.online;width:parent.width;spacing:12
                         opacity:localIn.opacity
                         transform:Arrival {id:localIn;shown:!gate.online;distance:-5;durationMs:150}
-                    Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?"请输入分享者提供的口令。导入成功后，新的加密包将替换本机保存的上一份包。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
+                    Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?reader.publicFile?"免密卡片包。导入将替换本地库，请先备份。":"加密包请填写口令，免密包可直接打开。导入将替换本地库，请先备份。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
                     Command {
                         visible:gate.desktop;width:parent.width;height:84;stacked:true;extent:24;symbol:"source"
                         title:packDrop.containsDrag?"松开以选择卡片包":reader.file?"拖入其他 .mmcards 文件，或点击重新选择":"拖入 .mmcards 文件，或点击选择卡片包"
@@ -78,7 +78,7 @@ Rectangle {
                     Command {visible:!gate.desktop&&reader.requiredPack&&!reader.saved&&!reader.file;enabled:!reader.busy
                         width:parent.width;height:46;symbol:"plus";title:"新建游戏库 · 添加第一部游戏";onClicked:root.startEdit("",false)}
                     Label {visible:!!reader.file;width:parent.width;elide:Text.ElideMiddle;text:reader.file;font.bold:true}
-                    Basic.TextField {id:password;objectName:"cardPassword";width:parent.width;height:46;visible:!!reader.file;enabled:!reader.busy
+                    Basic.TextField {id:password;objectName:"cardPassword";width:parent.width;height:46;visible:!!reader.file&&!reader.publicFile;enabled:!reader.busy
                         placeholderText:"输入卡片包口令";echoMode:TextInput.Password;maximumLength:128
                         color:root.ink;placeholderTextColor:root.dim;selectByMouse:true
                         background:Rectangle {color:root.color;border.color:password.activeFocus?root.ink:root.line}
@@ -91,8 +91,8 @@ Rectangle {
                     Action {width:Math.floor(parent.width*.30);height:46;text:reader.accepted&&!reader.requiredPack?"取消":"退出";enabled:!reader.busy;onClicked:reader.cancel()}
                     Action {width:parent.width-parent.spacing-Math.floor(parent.width*.30);height:46;selected:true
                         objectName:"noticeContinue"
-                        text:!reader.accepted?(catalog.profile.adultOnly?"我已满 18 周岁":"我已阅读，继续"):reader.busy?"处理中…":gate.online?"检查并更新":"解锁并打开"
-                        enabled:!reader.busy&&(!reader.accepted||(gate.online?host.text.trim().length>0&&login.text.length>0&&(separate.selected?localKey:login).text.length>=4:!!reader.file&&password.text.length>=4))
+                        text:!reader.accepted?(catalog.profile.adultOnly?"我已满 18 周岁":"我已阅读，继续"):reader.busy?"处理中…":gate.online?"检查并更新":reader.file&&(reader.publicFile||(!gate.desktop&&!password.text))?"打开卡片包":"解锁并打开"
+                        enabled:!reader.busy&&(!reader.accepted||(gate.online?host.text.trim().length>0&&login.text.length>0&&(separate.selected?localKey:login).text.length>=4:!!reader.file&&(reader.publicFile||(!gate.desktop&&!password.text)||password.text.length>=4)))
                         onClicked:if(reader.accepted){Qt.inputMethod.hide();if(gate.online)reader.syncCards(host.text,login.text,separate.selected?localKey.text:login.text);else reader.unlock(password.text)}else reader.consent()
                     }
                 }

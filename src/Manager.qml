@@ -96,20 +96,16 @@ Window {
     property bool autoApply:false
     property int aiScope:0
     function openAi(scope){autoApply=false;aiScope=scope;aiLimit.text=scope?"10":"";pop=12}
-    property bool compactExport:false
-    property bool revealPass:false
-    function openExport(){
-        revealPass=false;packPassword.text=catalog.exportPassword()
-        exportPath.text=catalog.exportFolder
-        exportPath.cursorPosition=0
-        pop=10;dialogBody.forceActiveFocus()
+    PackPanel {
+        id:packPanel;manager:true
+        onCancelled:root.pop=0
+        onExportRequested:options=>{
+            if(catalog.busy)return
+            close();root.pop=21;dialogBody.forceActiveFocus()
+            catalog.post("export",options)
+        }
     }
-    function beginExport(){
-        if(catalog.busy||!exportPath.text.trim())return
-        if(packPassword.text.length<4)return
-        pop=21;dialogBody.forceActiveFocus()
-        catalog.post("export",{mode:"cards",packPassword:packPassword.text,output:exportPath.text.trim(),compact:compactExport})
-    }
+    function openExport(){pop=10;packPanel.showFor(true)}
     property int pop:0
     property int sort:3
     property int platform:0
@@ -151,7 +147,7 @@ Window {
             batchList[quickTagRow].genres=selectedTags.slice();tagsRevision++;batchChanged()
         }else (rowEditor||editor).tagBoxes[filterGroup].values=selectedTags.join("、")
     }
-    function dismissDialog(){if(pop===21)return;removalIndex=-1;pop=pop===17&&bulkTags?3:0}
+    function dismissDialog(){if(pop===21)return;if(pop===10){packPanel.dismiss();return}if(pop===22)packPanel.clearKeys();removalIndex=-1;pop=pop===17&&bulkTags?3:0}
     function modifyTag(n){
         let data=taxonomyData,key=keys[taxGroup],items=data[key]
         if(n<0){
@@ -501,7 +497,7 @@ Window {
         batch.text=text;readBatch()
     }
     onClosing:function(event){
-        if(catalog.busy&&catalog.ready){returningHome=false;event.accepted=false;return}
+        if(packPanel.working||catalog.busy&&catalog.ready){returningHome=false;event.accepted=false;return}
         if(page===1&&editor.touched&&!closing&&editor.uid){
             targetPage=returningHome?homeTarget:-1
             returningHome=false
@@ -524,7 +520,7 @@ Window {
             if(root.page===5&&!root.taxonomyEdited&&catalog.settings.taxonomy)root.taxonomyData=JSON.parse(JSON.stringify(catalog.settings.taxonomy))
             if(root.showInfo){root.pinned=false;root.inspect(grid.begin)}
         }
-        function onExported(){packPassword.clear();root.pop=7}
+        function onExported(){packPanel.clearKeys();root.pop=7}
         function onExportFailed(){root.pop=22}
         function onBatchDone(skipped){
             if(!skipped.length){root.clearBatch("全部导入完成");return}
@@ -572,7 +568,7 @@ Window {
     Shortcut {sequence:"F2";enabled:!(!!poster && poster.opened)&&!pop&&!page&&catalog.selected===1;onActivated:root.editorSelected()}
     Shortcut {sequence:"Delete";enabled:!(!!poster && poster.opened)&&!pop&&!page&&catalog.selected>0&&!search.activeFocus&&!jump.activeFocus;onActivated:root.pop=5}
     Shortcut {sequence:"Ctrl+S";enabled:!(!!poster && poster.opened)&&page===1&&editor.showActions&&!pop&&!catalog.busy;onActivated:editor.save(false)}
-    Shortcut {sequence:"Escape";onActivated:{if((!!poster && poster.opened)){shareWindow.item?.dismiss();return}if(page===2&&!pop&&queueFind.activeFocus){queueFind.clear();batchView.forceActiveFocus();return}if(adminSort.expanded)adminSort.dismiss();else if(page===5&&closeSettingsPickers())return;else if(page===1&&editor.closePicker())return;else if(page===2&&rowEditor&&!pop){if(!rowEditor.closePicker())expandRow(-1);return}else if(pop){if(pop!==21)popIn.leave()}else if(page===1)leaveEditor();else if(page)navigate(0);else catalog.select(0)}}
+    Shortcut {sequence:"Escape";onActivated:{if(packPanel.visible){packPanel.dismiss();return}if((!!poster && poster.opened)){shareWindow.item?.dismiss();return}if(page===2&&!pop&&queueFind.activeFocus){queueFind.clear();batchView.forceActiveFocus();return}if(adminSort.expanded)adminSort.dismiss();else if(page===5&&closeSettingsPickers())return;else if(page===1&&editor.closePicker())return;else if(page===2&&rowEditor&&!pop){if(!rowEditor.closePicker())expandRow(-1);return}else if(pop){if(pop!==21)popIn.leave()}else if(page===1)leaveEditor();else if(page)navigate(0);else catalog.select(0)}}
     Image {anchors.fill:parent;source:"qrc:/terrain.svg";asynchronous:true;fillMode:Image.PreserveAspectCrop;opacity:root.dark?.14:.19}
     Rectangle {
         width:parent.width;height:56;color:root.sheet;z:root.pop===21?3:0
@@ -1204,7 +1200,7 @@ Window {
         }
     }
     Rectangle {
-        visible:root.pop>0;anchors.fill:parent;color:Qt.rgba(.071,.082,.09,.533*popIn.opacity)
+        visible:root.pop>0&&root.pop!==10;anchors.fill:parent;color:Qt.rgba(.071,.082,.09,.533*popIn.opacity)
         MouseArea {anchors.fill:parent;onClicked:if(root.pop!==21)popIn.leave()}
         Rectangle {
             width:550;height:dialogBody.height+49;color:root.sheet;anchors.centerIn:parent
@@ -1214,7 +1210,7 @@ Window {
             MouseArea {anchors.fill:parent}
             Rectangle {width:parent.width;height:4;color:root.yellow}
             Column {id:dialogBody;x:22;y:24;spacing:12;width:parent.width-44
-                Title {text:["","筛选条件","排列顺序","添加标签","修改来源","移入回收记录","放弃未保存的修改？","导出完成","","清除 API Key？","导出加密卡片包","恢复最近删除的作品？","批量 AI 补全","写评价","浏览方式","恢复默认分类","批量采纳建议","选择分类标签","从本批移除这条草稿？","全部清空本批草稿？","粘贴表格 · 追加到本批","正在导出卡片包","导出未完成"][root.pop]}
+                Title {text:["","筛选条件","排列顺序","添加标签","修改来源","移入回收记录","放弃未保存的修改？","导出完成","","清除 API Key？","导出卡片包","恢复最近删除的作品？","批量 AI 补全","写评价","浏览方式","恢复默认分类","批量采纳建议","选择分类标签","从本批移除这条草稿？","全部清空本批草稿？","粘贴表格 · 追加到本批","正在导出卡片包","导出未完成"][root.pop]}
                 Column {visible:root.pop===20;width:parent.width;spacing:10
                     Label {width:parent.width;text:"已保留现有 "+root.batchSize+" 条草稿，确认后将新记录加到列表末尾。";color:root.dim}
                     Basic.ScrollView {width:parent.width;height:175;clip:true;contentWidth:availableWidth
@@ -1233,33 +1229,6 @@ Window {
                     Group {options:["逐条审核","直接采纳"];current:root.autoApply?1:0;unit:160;onPick:n=>root.autoApply=!!n}
                     Label {visible:root.autoApply;text:"将更新标签、别名和评分，保留原有简介。";color:root.dim}
                 }
-                Column {visible:root.pop===10;width:parent.width;spacing:12
-                    Label {width:parent.width;wrapMode:Text.Wrap;text:"Windows 和安卓均可导入 .mmcards。请设置 4–128 个字符的口令，并将口令单独告知接收者。"}
-                    Row {width:parent.width;spacing:6
-                        Label {text:"卡片口令";width:66;height:38}
-                        Field {id:packPassword;width:parent.width-240;maximumLength:128;echoMode:root.revealPass?TextInput.Normal:TextInput.Password;placeholderText:"至少 4 个字符"}
-                        Action {text:root.revealPass?"隐藏":"显示";width:60;height:38;onClicked:root.revealPass=!root.revealPass}
-                        Action {text:"清空";width:96;height:38;onClicked:{packPassword.clear();root.revealPass=false}}
-                    }
-                    Label {visible:exportQuality.visible;text:"封面画质";font.bold:true}
-                    Group {id:exportQuality;options:["沿用设置画质","精简 · 仅缩略图"];unit:Math.floor(parent.width/2);current:root.compactExport?1:0;onPick:n=>root.compactExport=n===1}
-                    Label {visible:root.compactExport;width:parent.width;wrapMode:Text.Wrap;color:root.dim;text:"完整保留文字资料，本地封面放大时清晰度会降低。"}
-                    Label {text:"保存位置";font.bold:true}
-                    Row {spacing:8;width:parent.width
-                        Field {id:exportPath;width:parent.width-folderButton.width-parent.spacing;font.pixelSize:13
-                            color:activeFocus?root.ink:"transparent"
-                            Label {visible:!exportPath.activeFocus;anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:8
-                                text:exportPath.text;elide:Text.ElideMiddle;font.pixelSize:13}
-                            placeholderText:"选择文件夹，或输入完整路径";Accessible.name:"卡片包保存位置"
-                            onAccepted:root.beginExport()
-                        }
-                        Command {id:folderButton;symbol:"source";title:"选择文件夹";onClicked:{
-                            exportPath.text=catalog.chooseExportFolder(exportPath.text.trim())
-                            exportPath.cursorPosition=0;dialogBody.forceActiveFocus()
-                        }}
-                    }
-                    Label {width:parent.width;wrapMode:Text.Wrap;text:"卡片包含游戏资料、公告、声明和已设置的分享入口。文件名自动附上日期，同一天再次导出会替换同名文件。";color:root.dim}
-                }
                 Column {visible:root.pop===21;width:parent.width;spacing:12
                     Row {width:parent.width
                         Label {width:parent.width-80;text:catalog.exportStage;height:30;font.bold:true}
@@ -1270,11 +1239,11 @@ Window {
                             width:(parent.width-2)*catalog.exportPercent/100
                         }
                     }
-                    Label {text:".mmcards   ·   "+exportPath.text;width:parent.width;elide:Text.ElideMiddle;color:root.dim}
+                    Label {text:".mmcards   ·   "+packPanel.destination;width:parent.width;elide:Text.ElideMiddle;color:root.dim}
                     Label {text:"可以最小化窗口，完成后可直接打开保存目录。";color:root.dim}
                 }
                 Column {visible:root.pop===7||root.pop===22;width:parent.width;spacing:8
-                    Label {text:root.pop===7?catalog.exportFolder:exportPath.text;width:parent.width;wrapMode:Text.Wrap;maximumLineCount:3;color:root.dim}
+                    Label {text:root.pop===7?catalog.exportFolder:packPanel.destination;width:parent.width;wrapMode:Text.Wrap;maximumLineCount:3;color:root.dim}
                     Label {visible:root.pop===22;text:catalog.status;width:parent.width;wrapMode:Text.Wrap;maximumLineCount:7;color:root.dark?"#ffad96":"#a53324"}
                 }
                 Column {visible:root.pop===1||root.pop===17;spacing:9
@@ -1332,10 +1301,9 @@ Window {
                 Row {visible:root.pop!==21;spacing:8;anchors.horizontalCenter:parent.horizontalCenter
                     Command {visible:root.pop===7&&!!catalog.pendingFolder;symbol:"copy";title:"复制文件";onClicked:catalog.copyExportFiles()}
                     Command {visible:root.pop===22;symbol:"copy";title:"复制错误";onClicked:catalog.copy(catalog.status)}
-                    Action {id:dialogConfirm;text:root.pop===6&&root.targetPage===root.homeTarget?"放弃修改并返回首页":root.pop===22?"返回导出设置":root.pop===10?"开始导出":root.pop===19?"确认清空":root.pop===20?"追加到本批":root.pop===18?"移除草稿":root.pop===7?"打开目录":root.pop===13?"保存评价":"确认";enabled:(root.pop!==10||(!!exportPath.text.trim()&&packPassword.text.length>=4))&&(root.pop!==20||!!extraTable.text.trim()&&!root.pasteIssue)&&(root.pop!==12||((root.aiScope>0||catalog.selected>0)&&(!aiLimit.text||aiLimit.acceptableInput)))&&(root.pop!==13||!score.text.trim()||(Number(score.text)>=0&&Number(score.text)<=10));selected:true;visible:root.pop!==2&&root.pop!==14
+                    Action {id:dialogConfirm;text:root.pop===6&&root.targetPage===root.homeTarget?"放弃修改并返回首页":root.pop===22?"返回导出设置":root.pop===19?"确认清空":root.pop===20?"追加到本批":root.pop===18?"移除草稿":root.pop===7?"打开目录":root.pop===13?"保存评价":"确认";enabled:(root.pop!==20||!!extraTable.text.trim()&&!root.pasteIssue)&&(root.pop!==12||((root.aiScope>0||catalog.selected>0)&&(!aiLimit.text||aiLimit.acceptableInput)))&&(root.pop!==13||!score.text.trim()||(Number(score.text)>=0&&Number(score.text)<=10));selected:true;visible:root.pop!==2&&root.pop!==14
                         onClicked:{
-                            if(root.pop===10){root.beginExport();return}
-                            if(root.pop===22){root.pop=10;return}
+                            if(root.pop===22){root.pop=10;packPanel.resume();return}
                             if(root.pop===20){root.appendSheet();return}
                             let p=root.pop;root.pop=0
                             if(p===19)root.clearBatch()
@@ -1395,22 +1363,28 @@ Window {
         }
         property int layoutStep:0
         function checkExportLayout(){
-            if(root.pop!==10||!packPassword.visible||!exportQuality.visible||
-               exportQuality.width>dialogBody.width||dialogBody.height+49>root.height){
-                Qt.exit(230);return
-            }
+            if(root.pop!==10||!packPanel.visible||packPanel.height>root.height||
+               packPanel.width>root.width||!packPanel.submitButton.visible){Qt.exit(230);return}
             if(layoutStep===0){
                 designProbe.shot(root,62)
                 root.width=880;root.height=600;root.dark=true
-                designProbe.send(exportQuality.children[1])
-                return
+                designProbe.send(packPanel.qualityButton)
+            }else if(layoutStep===2){
+                if(!packPanel.compactExport){Qt.exit(232);return}
+                designProbe.shot(root,66)
+                designProbe.send(packPanel.qualityButton)
+                if(packPanel.compactExport){Qt.exit(233);return}
+                packPanel.saveCopy=true;packPanel.compactExport=true
+            }else if(layoutStep===5){
+                designProbe.shot(root,67);designProbe.send(packPanel.manageButton)
+            }else if(layoutStep===8){
+                if(!packPanel.managing){Qt.exit(234);return}
+                designProbe.shot(root,68);designProbe.send(packPanel.exportButton)
+            }else if(layoutStep===11){
+                if(packPanel.managing||!packPanel.saveCopy){Qt.exit(235);return}
+                console.log("PASS card export layout, tab retention and both qualities")
+                Qt.quit()
             }
-            if(!root.compactExport){Qt.exit(232);return}
-            designProbe.shot(root,66)
-            designProbe.send(exportQuality.children[0])
-            if(root.compactExport){Qt.exit(233);return}
-            console.log("PASS card export layout and both qualities")
-            Qt.quit()
         }
         onTriggered:{
             if(!catalog.ready)return
@@ -1422,16 +1396,16 @@ Window {
             }else if(step===4){
                 if(root.pop!==10){Qt.exit(229);return}
                 designProbe.shot(root,62)
-                packPassword.text="demo-500"
-                exportPath.text="invalid-relative-dir"
-                designProbe.send(dialogConfirm)
+                packPanel.exportPassword="demo-500"
+                packPanel.destination="invalid-relative-dir"
+                designProbe.send(packPanel.submitButton)
             }else if(step===8){
                 if(root.pop!==22||catalog.busy){console.log(root.pop,catalog.status);Qt.exit(222);return}
                 designProbe.shot(root,63);designProbe.send(dialogConfirm)
             }else if(step===11){
-                if(root.pop!==10||exportPath.text!=="invalid-relative-dir"){Qt.exit(223);return}
-                exportPath.text=testExportDir
-                designProbe.send(dialogConfirm)
+                if(root.pop!==10||packPanel.destination!=="invalid-relative-dir"){Qt.exit(223);return}
+                packPanel.destination=testExportDir
+                designProbe.send(packPanel.submitButton)
                 root.dismissDialog()
                 if(root.pop!==21){Qt.exit(224);return}
             }else if(step>=12){
@@ -1447,7 +1421,7 @@ Window {
                     if(!sawProgress||catalog.exportPercent!==100||!catalog.exportFolder.endsWith("卡片包 测试")){Qt.exit(226);return}
                     if(step<15){step++;return}
                     designProbe.shot(root,65);root.dismissDialog();root.openExport()
-                    if(exportPath.text!==catalog.exportFolder){Qt.exit(227);return}
+                    if(packPanel.destination!==catalog.exportFolder){Qt.exit(227);return}
                     console.log("PASS export UI folder, error, retry, progress and completion, timer ticks",ticks,"max interval ms",maxGap);Qt.quit()
                 }else {console.log(root.pop,catalog.status);Qt.exit(228);return}
             }

@@ -290,7 +290,7 @@ public:
             if(body["compact"].toBool()){
                 auto viewer=config["viewer"].toObject();viewer["pack"]="mini";config["viewer"]=viewer;
             }
-            return Publication{home,base,body["output"].toString(),std::move(progress)}.publish(db,config,body["packPassword"].toString());
+            return Publication{home,base,body["output"].toString(),std::move(progress)}.publish(db,config,body["packPassword"].toString(),body);
         }
         if(path=="cover/list"||path=="cover/local"||path=="ai/website"||path=="ai/test"||path=="ai/parse-games")return assistant(path,body,db,settings);
         return modify(path,body);

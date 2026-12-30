@@ -16,7 +16,7 @@ inline QByteArray payload(const QJsonObject &doc){
     return "window.GAME_DATA = "+QJsonDocument(doc).toJson(QJsonDocument::Compact)+";";
 }
 // Stream one authenticated MMCARDS1 chunk at a time, including for large image libraries.
-inline void write(const QString &path,const cards::Index &entries,const QString &password){
+inline void write(const QString &path,const cards::Index &entries,const QString &password,bool publishPublic=false){
     const bool local=password.isEmpty();
     qint64 total=0;
     for(auto i=entries.cbegin();i!=entries.cend();++i){
@@ -30,6 +30,18 @@ inline void write(const QString &path,const cards::Index &entries,const QString 
     auto put=[&](const QByteArray &data){
         if(out.write(data)!=data.size())throw QStringLiteral("写入失败，请检查剩余空间。");
     };
+    if(publishPublic){
+        QByteArray data;
+        data.reserve(total);
+        for(auto i=entries.cbegin();i!=entries.cend();++i){
+            const auto name=i.key().toUtf8();
+            data+=cards::number(name.size())+cards::number(i.value().size())+name;
+            data+=i.value();
+        }
+        put(cards::publicFile(data));
+        if(!out.commit())throw QStringLiteral("保存公开包失败。");
+        return;
+    }
     auto random=[](int size){
         QByteArray data(size,Qt::Uninitialized);
         for(int i=0;i<size;i+=4)qToBigEndian(QRandomGenerator::system()->generate(),data.data()+i);

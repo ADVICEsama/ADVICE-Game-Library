@@ -7,7 +7,6 @@ Rectangle {
     required property var record
     required property var labels
     required property var taxonomy
-    required property bool exporting
     readonly property string key:record.id||""
     property string sourceKey:record.source||Object.keys(labels)[0]||""
     property var platforms:record.platforms&&record.platforms.length?record.platforms:["pc"]
@@ -35,7 +34,7 @@ Rectangle {
         if(reader.busy||!enabled||confirmIn.leaving)return
         if(confirmMode){confirmIn.leave();return}
         Qt.inputMethod.hide()
-        if(!exporting&&(imageUri||snapshot!==JSON.stringify(values())))confirmMode=1
+        if(imageUri||snapshot!==JSON.stringify(values()))confirmMode=1
         else root.endEditor("")
     }
     function submit(){
@@ -43,12 +42,9 @@ Rectangle {
         saving=true
         Qt.inputMethod.hide()
         error=""
-        if(exporting){
-            if(password.text!==repeatPass.text){error="两次口令不一致";return}
-            reader.exportCards(password.text,{drives:exportDrives.value(),adultOnly:ageFlag.selected,notice:packNote.text,disclaimer:packTerms.text})
-        }else reader.saveGame(key,values(),false,imageUri?"selected":"")
+        reader.saveGame(key,values(),false,imageUri?"selected":"")
     }
-    Component.onCompleted:{gameDrives.fill(record.download);exportDrives.fill(catalog.drives);snapshot=JSON.stringify(values())}
+    Component.onCompleted:{gameDrives.fill(record.download);snapshot=JSON.stringify(values())}
     Connections {
         target:reader
         function onCoverSelected(result){
@@ -59,7 +55,7 @@ Rectangle {
             if(!form.enabled)return
             form.saving=false
             if(why){form.error=why;form.confirmMode=0;return}
-            root.endEditor(form.exporting?"卡片包已导出":form.confirmMode===2?"已从本地库删除":"已保存到本地库")
+            root.endEditor(form.confirmMode===2?"已从本地库删除":"已保存到本地库")
         }
     }
     component Caption: Label {
@@ -87,8 +83,8 @@ Rectangle {
         Rectangle {height:3;width:parent.width;color:root.yellow}
         Command {symbol:"close";hint:"返回";x:10;y:11;height:44;width:44;enabled:!reader.busy;onClicked:form.leave()}
         Label {x:68;height:parent.height;width:parent.width-176;font.pixelSize:19;font.bold:true
-            text:form.exporting?"导出卡片包":form.key?"编辑游戏":"新增游戏"}
-        Action {text:form.exporting?"导出":"保存";selected:true;width:86;height:44;y:11;x:parent.width-width-12
+            text:form.key?"编辑游戏":"新增游戏"}
+        Action {text:"保存";selected:true;width:86;height:44;y:11;x:parent.width-width-12
             enabled:!reader.busy&&!form.confirmMode;onClicked:form.submit()}
     }
     Flickable {
@@ -108,23 +104,7 @@ Rectangle {
         Column {
             id:body;x:16;y:16;width:parent.width-32;spacing:10
             Column {
-                visible:form.exporting;width:parent.width;spacing:12
-                Caption {text:"另存为 .mmcards"}
-                Help {text:"包含当前游戏库的所有卡片、图片、公告和分享入口。请设置新口令，再选择保存位置。"}
-                Field {id:password;placeholderText:"口令 · 4 至 128 个字符";maximumLength:128;echoMode:TextInput.Password}
-                Field {id:repeatPass;placeholderText:"再次输入口令";maximumLength:128;echoMode:TextInput.Password}
-                Help {text:"请妥善保管口令。接收者在电脑或手机上导入时需要填写。"}
-                Caption {text:"本次导出的全库网盘"}
-                DriveEditor {id:exportDrives;global:true;mobile:true;width:parent.width}
-                Caption {text:"卡片包说明"}
-                Help {text:"以下设置只写入本次导出的文件。留空并关闭年龄限制时，打开卡片无需确认。"}
-                Action {id:ageFlag;width:parent.width;height:46;selected:!!catalog.profile.adultOnly
-                    text:selected?"仅限 18 岁以上 · 已开启":"仅限 18 岁以上 · 已关闭";onClicked:selected=!selected}
-                Paragraph {id:packNote;text:catalog.profile.notice||"";placeholderText:"卡片包公告（可选，最多 500 字）"}
-                Paragraph {id:packTerms;text:catalog.profile.disclaimer||"";placeholderText:"免责声明（可选，最多 1500 字）"}
-            }
-            Column {
-                visible:!form.exporting;width:parent.width;spacing:10
+                width:parent.width;spacing:10
                 Row {
                     width:parent.width;spacing:10
                     Column {
@@ -214,7 +194,7 @@ Rectangle {
         id:footer;anchors.bottom:parent.bottom;width:parent.width;color:root.sheet
         height:status.visible?status.height+24:0
         Label {id:status;x:16;y:12;width:parent.width-32;visible:!!text;wrapMode:Text.Wrap;elide:Text.ElideNone;font.bold:true
-            text:reader.busy?(form.exporting?"正在准备加密卡片包…":form.saving||form.confirmMode?"正在保存到本机…":"正在读取图片…"):form.error}
+            text:reader.busy?(form.saving||form.confirmMode?"正在保存到本机…":"正在读取图片…"):form.error}
     }
     Rectangle {
         id:confirmMask;anchors.fill:parent;visible:form.confirmMode!==0

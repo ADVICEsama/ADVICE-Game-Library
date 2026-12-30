@@ -70,7 +70,7 @@ struct Publication {
         error=GetLastError();
         return false;
     }
-    DWORD deliver(const QString &source,const QString &directory,QStringList &renamed){
+    DWORD deliver(const QString &source,const QString &directory,QStringList &renamed,bool newFile){
         const QFileInfo info(source);
         const auto name=info.fileName();
         auto target=QDir::toNativeSeparators(QDir(directory).filePath(name)).toStdWString();
@@ -80,10 +80,18 @@ struct Publication {
         const auto altName=info.completeBaseName()+"-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"."+info.suffix();
         auto alt=QDir::toNativeSeparators(QDir(directory).filePath(altName)).toStdWString();
         if(!copyNew(source,QDir(directory).filePath(altName),error))return error;
-        if(!MoveFileExW(alt.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))renamed<<altName;
+        if(newFile||!MoveFileExW(alt.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))renamed<<altName;
         return ERROR_SUCCESS;
     }
-    Obj publish(const Obj &db,const Obj &settings,const QString &password){
+    Obj publish(const Obj &db,const Obj &settings,const QString &password,const Obj &options={}){
+        const bool plain=options["publicPackage"].toBool();
+        const bool newFile=plain||options["saveAs"].toBool();
+        auto title=options["fileName"].toString().trimmed();
+        if(title.endsWith(".mmcards",Qt::CaseInsensitive))title.chop(8);
+        if(newFile){
+            static const QRegularExpression invalid(R"([<>:"/\\|?*\x00-\x1f])");
+            require(!title.isEmpty()&&title.size()<=120&&!invalid.match(title).hasMatch()&&!title.endsWith('.'),"请填写有效文件名，不能含路径或特殊符号。");
+        }
         const auto stamp=QDate::currentDate().toString("yyyy-MM-dd");
         if(output.isEmpty())output=defaultExportDir(base);
         output=QDir::cleanPath(QDir::fromNativeSeparators(output));
@@ -101,19 +109,19 @@ struct Publication {
             prepare(view,db["games"].toArray(),temp.path(),"lite",18,6);
             if(fileBytes>50000000)prepare(view,db["games"].toArray(),temp.path(),"mini",24,5);
         }
-        report(38,"加密公开卡片与封面");
-        const auto name="猫猫游戏库-游戏卡片-"+stamp+".mmcards";
+        report(38,plain?"整理卡片与封面":"加密公开卡片与封面");
+        const auto name=(newFile?title:"猫猫游戏库-游戏卡片-"+stamp)+".mmcards";
         const auto file=QDir(temp.path()).filePath(name);
-        write(file,cards::pack(files,password));
+        write(file,cards::pack(files,password,plain));
         report(90,"保存卡片包");
         QStringList renamed;
         if(!QFileInfo(destination).isDir())QDir().mkpath(destination);
-        copyError=deliver(file,destination,renamed);
+        copyError=deliver(file,destination,renamed,newFile);
         if(copyError){
             fallback=destination;
             output=QDir(QDir::cleanPath(defaultExportDir(base))).filePath("另存-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz"));
             require(QDir().mkpath(output),"无法建立备用导出目录");
-            require(deliver(file,output,renamed)==ERROR_SUCCESS,"无法将文件复制到备用导出目录");
+            require(deliver(file,output,renamed,newFile)==ERROR_SUCCESS,"无法将文件复制到备用导出目录");
         }
         report(100,"导出完成");
         return {{"files",Arr{renamed.isEmpty()?name:renamed.first()}},{"fallback",fallback},{"copyError",int(copyError)},

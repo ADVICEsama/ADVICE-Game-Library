@@ -15,17 +15,24 @@ public final class ViewerActivity extends QtActivity {
         new java.util.concurrent.atomic.AtomicReference<>("");
     private static String pendingPath;
     public static String takeEditResult(){return editResult.getAndSet("");}
+    public static String documentName(String uri){
+        String field=android.provider.OpenableColumns.DISPLAY_NAME;
+        try(android.database.Cursor c=current.getContentResolver().query(android.net.Uri.parse(uri),new String[]{field},null,null,null)){
+            if(c!=null&&c.moveToFirst()&&!c.isNull(0))return c.getString(0);
+        }catch(Exception ignored){}
+        return "";
+    }
     public static void editDocument(String path,String name){
         ViewerActivity a=current;
         if(a==null){editResult.set("error");return;}
         a.runOnUiThread(()->{
-            boolean cover=path.isEmpty();
+            boolean cover=path.isEmpty(),password=":password".equals(path),opening=cover||password;
             pendingPath=path;
             try{
-                Intent i=new Intent(cover?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType(cover?"image/*":"application/octet-stream");
-                if(!cover)i.putExtra(Intent.EXTRA_TITLE,name);
-                a.startActivityForResult(i,cover?PICK_COVER:EXPORT_CARDS);
+                Intent i=new Intent(opening?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType(password?"*/*":cover?"image/*":"application/octet-stream");
+                if(!opening)i.putExtra(Intent.EXTRA_TITLE,name);
+                a.startActivityForResult(i,opening?PICK_COVER:EXPORT_CARDS);
             }catch(Exception e){pendingPath=null;editResult.set("error");}
         });
     }

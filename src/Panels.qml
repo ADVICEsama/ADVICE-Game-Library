@@ -37,7 +37,7 @@ Rectangle {
             id:browserTabs;y:60;x:22;width:parent.width-44;visible:modal.panel===1
             sections:[["界面外观","theme","主题 浅色 深色 动画 运行模式 渲染方式 低配 硬件 性能"],
                       ["目录浏览","library","封面密度 浏览方式 翻页 滚动 作品搜索 在线图片"],
-                      ["游戏库","source","导入卡片 在线更新 刷新目录 管理端 公告 声明"],
+                      ["游戏库","source","导入卡片 在线更新 刷新目录 管理端 公告 声明 另存为 卡片包密码"],
                       ["本地记录","clock","迁移 收藏 历史 最近浏览 清空 搜索记录"]]
             onPicked:n=>{modal.confirm=-1;content.cancelFlick();content.contentY=0}
         }
@@ -71,6 +71,12 @@ Rectangle {
                 SettingsGroup {visible:browserTabs.current===2;heading:"游戏库";marker:"03  /  LIBRARY"
                     SettingRow {title:"更新游戏库";detail:"从本地导入 .mmcards，或连接服务器获取更新。"
                         Command {symbol:"source";title:"导入卡片 / 在线更新";width:parent.width;onClicked:{modal.close();reader.open()}}
+                    }
+                    SettingRow {title:"卡片包文件";detail:reader.canSaveAs?"另存当前库，或为已有文件设置、修改、删除密码。":"可直接管理已有文件的密码。导入卡片包后可另存当前库。";stacked:true
+                        Row {width:parent.width;spacing:8
+                            Action {text:"另存为…";width:(parent.width-8)/2;height:44;enabled:reader.canSaveAs&&!reader.busy;onClicked:root.managePack(true)}
+                            Action {text:"管理密码";width:(parent.width-8)/2;height:44;enabled:!reader.busy;onClicked:root.managePack(false)}
+                        }
                     }
                     SettingRow {visible:!standalone;title:"本地游戏库";detail:"管理本机游戏资料，或重新读取目录。";order:2;ratio:.45
                         Row {width:parent.width;spacing:6

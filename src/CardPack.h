@@ -128,8 +128,12 @@ inline QByteArray crypt(bool seal,const QByteArray &source,const QString &pass,Q
     }
     return result;
 }
-inline QByteArray pack(const QMap<QString,QString> &files,const QString &pass){
-    if(pass.size()<4||pass.size()>128)throw QStringLiteral("请设置 4 至 128 个字符的卡片包口令。");
+// Public files are a distinct, opt-in format. The digest detects transfer damage only.
+inline QByteArray publicFile(const QByteArray &plain){
+    return "MMPUBLIC"+QCryptographicHash::hash(plain,QCryptographicHash::Sha256)+plain;
+}
+inline QByteArray pack(const QMap<QString,QString> &files,const QString &pass,bool publishPublic=false){
+    if(!publishPublic&&(pass.trimmed().size()<4||pass.size()>128))throw QStringLiteral("请设置 4 至 128 个字符的卡片包口令。");
     QByteArray plain;
     for(auto it=files.cbegin();it!=files.cend();++it){
         QFile file(it.value());auto name=it.key().toUtf8();
@@ -139,10 +143,15 @@ inline QByteArray pack(const QMap<QString,QString> &files,const QString &pass){
         plain+=number(name.size())+number(data.size())+name;
         plain+=data;
     }
-    return crypt(true,plain,pass);
+    return publishPublic?publicFile(plain):crypt(true,plain,pass);
 }
 inline Index unpack(const QByteArray &bytes,const QString &pass,QByteArray *local=nullptr){
-    const auto raw=crypt(false,bytes,pass,local);
+    QByteArray raw;
+    if(bytes.startsWith("MMPUBLIC")){
+        ensure(bytes.size()>40&&bytes.size()<=limit+40);
+        raw=bytes.mid(40);
+        ensure(QCryptographicHash::hash(raw,QCryptographicHash::Sha256)==bytes.mid(8,32));
+    }else raw=crypt(false,bytes,pass,local);
     Index items;
     for(int p=0;p<raw.size();){
         ensure(raw.size()-p>=8&&items.size()<30000);

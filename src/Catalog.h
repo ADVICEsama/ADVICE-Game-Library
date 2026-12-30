@@ -13,6 +13,7 @@
 class Catalog final : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int pageSize READ pageSize CONSTANT)
+    Q_PROPERTY(int librarySize READ librarySize NOTIFY libraryChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY resultsChanged)
     Q_PROPERTY(QString lookupInfo MEMBER lookupInfo NOTIFY resultsChanged)
     Q_PROPERTY(QString missing MEMBER missing NOTIFY resultsChanged)
@@ -195,6 +196,7 @@ public:
     bool simple()const{return m_motion!=0;}
     int motion()const{return m_motion;}
     Q_INVOKABLE bool systemMotionAllowed() const;
+    int librarySize()const{return int(games.size());}
     int total()const{return matches.size();}
     int pageSize()const{return perPage;}
     void setMobile(){mobileLayout=true;perPage=24;}

@@ -687,6 +687,9 @@ public:
             info("点击设为封面或加入预览");emit candidateReady(url,r["localImage"].toString());
         });
     }
+    Q_INVOKABLE void forgetExportPassword(){
+        if(!testing){prefs.remove("exportCardSecret");prefs.sync();}
+    }
     Q_INVOKABLE QString exportPassword() const {
         if(!testing){
             auto bytes=prefs.value("exportCardSecret").toByteArray();
@@ -704,11 +707,12 @@ public:
             exporting=true;exportPercent=0;exportStage="准备导出";emit exportChanged();
             if(args.value("output").toString().isEmpty())args["output"]=exportFolder;
         }
-        info(path=="export"?"正在生成加密卡片包…":"正在处理…",true);
-        request(path,"POST",QJsonObject::fromVariantMap(args),[this,path,pass=args.value("packPassword").toString()](QJsonObject r){
+        info(path=="export"?"正在生成卡片包…":"正在处理…",true);
+        request(path,"POST",QJsonObject::fromVariantMap(args),[this,path,pass=args.value("packPassword").toString(),plain=args.value("publicPackage").toBool(),remember=args.value("rememberPassword",true).toBool()](QJsonObject r){
             if(path=="export"){
-                auto message=QString("已导出加密卡片包   ·   %1 部作品，%2 部有本地封面").arg(r["count"].toInt()).arg(r["covered"].toInt());
-                if(!testing){
+                auto message=QString(plain?"已导出免密卡片包   ·   %1 部作品，%2 部有本地封面":"已导出加密卡片包   ·   %1 部作品，%2 部有本地封面").arg(r["count"].toInt()).arg(r["covered"].toInt());
+                if(!testing&&!plain&&!remember)forgetExportPassword();
+                if(!testing&&!plain&&remember){
                     const auto wrapped=cards::protect(pass.toUtf8(),true);
                     if(wrapped.isEmpty())message+="\n本机无法记住此次口令，下次导出前请重新填写。";
                     else prefs.setValue("exportCardSecret",wrapped);
@@ -716,7 +720,7 @@ public:
                 for(const auto &file:r["files"].toArray())message+="\n"+file.toString();
                 if(r["unavailable"].toInt())message+=QString("，%1 部本地图片丢失").arg(r["unavailable"].toInt());
                 if(!r["fallback"].toString().isEmpty())message+=QString("\n复制到 %1 失败（Windows %2），成品已保留在上方目录。").arg(QDir::toNativeSeparators(r["fallback"].toString())).arg(r["copyError"].toInt());
-                if(!r["alternate"].toString().isEmpty())message+="\n旧文件无法替换，已另存为 "+r["alternate"].toString();
+                if(!r["alternate"].toString().isEmpty())message+="\n已保留原文件，新包另存为 "+r["alternate"].toString();
                 exportFolder=QDir::toNativeSeparators(r["output"].toString());
                 pendingFolder=r["fallback"].toString();pendingFiles.clear();
                 if(!pendingFolder.isEmpty()){

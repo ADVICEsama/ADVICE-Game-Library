@@ -26,6 +26,8 @@ public:
 };
 class Reader final: public QObject{
     Q_OBJECT
+    Q_PROPERTY(bool canSaveAs READ canSaveAs NOTIFY changed)
+    Q_PROPERTY(bool publicFile MEMBER publicFile NOTIFY changed)
     Q_PROPERTY(bool accepted MEMBER accepted NOTIFY changed)
     Q_PROPERTY(bool visible MEMBER visible NOTIFY changed)
     Q_PROPERTY(bool restoring MEMBER restoring NOTIFY changed)
@@ -43,7 +45,8 @@ class Reader final: public QObject{
     QTimer poll;
     QThread *worker=nullptr;
     QJsonObject document;
-    bool editing=false,choosing=false;
+    bool editing=false,choosing=false,publicFile=false;
+    QString openedPath;
     QString pendingExport;
     mobile::Selection selection;
     void finishEdit(const QString &error){
@@ -83,9 +86,9 @@ class Reader final: public QObject{
         finishEdit(result=="ok"?QString():result=="cancel"?"已取消导出":"导出失败，请检查文件夹和剩余空间。");
     }
 #endif
-    void writeDocument(QString id,QVariantMap values,bool remove,QString uri,QString password){
-        if(busy||!editing)return;
-        const bool exporting=!password.isEmpty();
+    void writeDocument(QString id,QVariantMap values,bool remove,QString uri,QString password,bool exporting=false){
+        if(busy||(!editing&&!exporting))return;
+        const bool plain=exporting&&values.value("publicPackage").toBool();
         if(!unlocked&&(!requiredPack()||saved()||exporting||remove||!id.isEmpty())){
             emit editFinished("请先打开本地游戏库。");return;
         }
@@ -93,7 +96,7 @@ class Reader final: public QObject{
         struct Job {QJsonObject doc;cards::Index files;QString error;QByteArray json;};
         auto job=std::make_shared<Job>();
         job->doc=unlocked?document:mobile::emptyLibrary();
-        if(exporting&&!values.isEmpty()){
+        if(exporting&&(values.contains("notice")||values.contains("disclaimer")||values.contains("adultOnly"))){
             auto profile=job->doc["profile"].toObject();
             for(QString key:{"notice","disclaimer","adultOnly"})
                 if(values.contains(key))profile[key]=QJsonValue::fromVariant(values.value(key));
@@ -102,15 +105,39 @@ class Reader final: public QObject{
         if(unlocked){QReadLocker guard(&provider->lock);job->files=provider->images;}
         if(exporting)pendingExport=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/export-"+QUuid::createUuid().toString(QUuid::Id128)+".mmcards";
 #ifdef Q_OS_WIN
-        if(exporting)pendingExport=cache+".export";
+        if(exporting){
+            if(QCoreApplication::arguments().contains("--qa-edit"))pendingExport=cache+".export";
+            else{
+                const auto name="游戏卡片-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")+".mmcards";
+                const QString proposed=openedPath.isEmpty()?name:QFileInfo(openedPath).dir().filePath(name);
+                wchar_t path[32768]={};
+                QDir::toNativeSeparators(proposed).left(32766).toWCharArray(path);
+                OPENFILENAMEW dlg{};dlg.lStructSize=sizeof(dlg);dlg.hwndOwner=GetActiveWindow();
+                dlg.lpstrFilter=L"猫猫游戏卡片 (*.mmcards)\0*.mmcards\0\0";dlg.lpstrDefExt=L"mmcards";
+                dlg.lpstrTitle=L"另存为卡片包";dlg.lpstrFile=path;dlg.nMaxFile=32768;
+                dlg.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+                pendingExport.clear();
+                if(!GetSaveFileNameW(&dlg)){finishEdit("已取消另存为");return;}
+                const auto chosen=QString::fromWCharArray(path);
+                if(QFileInfo(chosen)==QFileInfo(cache)||(!openedPath.isEmpty()&&QFileInfo(chosen)==QFileInfo(openedPath))||!chosen.endsWith(".mmcards",Qt::CaseInsensitive)){
+                    finishEdit("请选择不同于原件和本机缓存的 .mmcards 文件。");return;
+                }
+                // Never let temporary-file cleanup remove a user-selected destination.
+                pendingExport=chosen;
+            }
+        }
 #endif
-        worker=QThread::create([job,id,values,remove,uri,password,exporting,chosen=selection,path=exporting?pendingExport:cache]{
+        const auto output=exporting?pendingExport:cache;
+#ifdef Q_OS_WIN
+        pendingExport.clear();
+#endif
+        worker=QThread::create([job,id,values,remove,uri,password,exporting,plain,chosen=selection,path=output]{
             try{
                 if(exporting&&values.contains("drives"))job->doc["drives"]=storage::normalize(QJsonObject::fromVariantMap(values.value("drives").toMap()));
                 if(!exporting)mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
                 job->json=mobile::payload(job->doc);
                 job->files["data/games.js"]=job->json;
-                mobile::write(path,job->files,password);
+                mobile::write(path,job->files,password,plain);
                 job->files.remove("data/games.js");
             }catch(const QString &why){job->error=why;}catch(...){job->error="保存未完成，请检查剩余空间。";}
         });
@@ -135,6 +162,11 @@ class Reader final: public QObject{
         worker->start();
     }
     void choose(const QString &path){
+        publicFile=false;
+#ifdef Q_OS_WIN
+        QFile probe(path);
+        if(probe.open(QIODevice::ReadOnly))publicFile=probe.read(8)=="MMPUBLIC";
+#endif
         selected=path;file=path.startsWith("content://")?"其他应用传入的卡片包":QFileInfo(path).fileName();
         message.clear();visible=true;emit changed();emit fileSelected();
     }
@@ -170,6 +202,7 @@ public:
         wake();poll.start(300);
 #endif
     }
+    bool canSaveAs()const{return unlocked&&accepted;}
     Q_INVOKABLE QVariantMap draft(const QString &id){
         if(busy||!accepted||(!unlocked&&(!requiredPack()||saved())))return {};
         auto doc=unlocked?document:mobile::emptyLibrary();
@@ -204,8 +237,9 @@ public:
         if(settings.value("notice").toString().size()>500||settings.value("disclaimer").toString().size()>1500){
             emit editFinished("公告最多 500 字，免责声明最多 1500 字。");return;
         }
-        if(password.trimmed().size()<4||password.size()>128){emit editFinished("请设置 4 至 128 个字符的口令。");return;}
-        writeDocument({},settings,false,{},password);
+        const bool plain=settings.value("publicPackage").toBool();
+        if(!plain&&(password.trimmed().size()<4||password.size()>128)){emit editFinished("请设置 4 至 128 个字符的口令。");return;}
+        writeDocument({},settings,false,{},plain?QString():password,true);
     }
     bool waiting=false;
     ~Reader(){if(worker){worker->wait();delete worker;}}
@@ -320,8 +354,9 @@ private:
                     if(password.isEmpty())key=cards::protect(encrypted.mid(12,n),false);
                     encrypted.remove(0,12+n);
                 }
-                if(!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
-                if(password.isEmpty()&&key.size()!=32)throw QStringLiteral("请用原口令解锁本地卡片一次，之后将自动打开。");
+                const bool plain=encrypted.startsWith("MMPUBLIC")&&server.isEmpty()&&path!=dest;
+                if(!plain&&!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
+                if(!plain&&password.isEmpty()&&key.size()!=32)throw QStringLiteral("该卡片包已加密，请输入原密码。");
                 *data=cards::unpack(encrypted,password,&key);
                 auto json=data->value("data/games.js").trimmed();
                 if(json.endsWith(';'))json.chop(1);
@@ -337,7 +372,8 @@ private:
                         cards::ensure(ref.isEmpty()||data->contains(ref));
                     }
                 }
-                if(!test&&!password.isEmpty()){
+                if(!test&&plain)mobile::write(dest,*data,{});
+                else if(!test&&!password.isEmpty()){
                     const auto wrapped=cards::protect(key,true);
                     if(wrapped.isEmpty())throw QStringLiteral("无法保存本机凭据，请检查系统密钥存储。");
                     const auto header="MMLOCAL1"+cards::number(wrapped.size())+wrapped;
@@ -362,6 +398,7 @@ private:
                         meta.setValue("stamp",cardserver::stamp(cache));meta.setValue("sha256",*latest);
                     }else{meta.remove("stamp");meta.remove("sha256");}
                 }
+                openedPath=!local&&server.isEmpty()?selected:QString();
                 document=*raw;
                 auto payload=data->take("data/games.js");
                 {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}

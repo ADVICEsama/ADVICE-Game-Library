@@ -262,7 +262,9 @@ Window {
         catalog.copy(value);notify("已复制到剪贴板")
     }
     function maximize(){if(visibility===Window.Maximized)showNormal();else showMaximized()}
-    Shortcut {sequence:"Escape"; onActivated: {if((!!poster && poster.opened))shareWindow.item?.dismiss();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)details.item.closeDetail();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
+    PackPanel {id:packPanel;libraryReader:reader}
+    function managePack(copy){packPanel.showFor(copy)}
+    Shortcut {sequence:"Escape"; onActivated: {if(packPanel.visible){packPanel.dismiss();return}if((!!poster && poster.opened))shareWindow.item?.dismiss();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)details.item.closeDetail();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
     Shortcut {sequence:"Left";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(-1)}
     Shortcut {sequence:"Right";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(1)}
     Shortcut {sequence:"Ctrl+F";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:{query.forceActiveFocus();query.selectAll()}}

@@ -162,9 +162,10 @@ Window {
     function picture(d){if(game.images.length>1)slide=(slide+d+game.images.length)%game.images.length;else show(opened+d)}
     function startEdit(id,exporting){
         if(editor.item)return
+        if(exporting){packPanel.showFor(true);return}
         const data=reader.draft(id)
         if(!data.item)return
-        editor.setSource("MobileEdit.qml",{record:data.item,labels:data.sources,taxonomy:data.tags,exporting:exporting})
+        editor.setSource("MobileEdit.qml",{record:data.item,labels:data.sources,taxonomy:data.tags})
     }
     function endEditor(message){
         if(!editor.item||editor.closing)return
@@ -194,7 +195,9 @@ Window {
             }
         }
     }
+    PackPanel {id:packPanel;mobile:true;libraryReader:reader}
     function back(){
+        if(packPanel.visible){packPanel.dismiss();return true}
         burst.active=false
         if(editor.item){if(!editor.closing)editor.item.leave();return true}
         if((!!poster && poster.opened)){shareWindow.item?.dismiss();return true}
@@ -446,6 +449,7 @@ Window {
                 width:parent.width;spacing:personal.spacing
                 transform:PersonalEntry {id:toolsIn;sequence:3}
                 opacity:toolsIn.opacity
+                Command {symbol:"source";title:"管理卡片包密码";height:50;width:parent.width;onClicked:packPanel.showFor(false)}
                 Command {symbol:"source";title:"导入卡片 / 在线更新";height:50;width:parent.width;onClicked:reader.open()}
                 Command {symbol:"settings";title:"浏览设置";height:50;width:parent.width;onClicked:root.openSheet(1)}
             }

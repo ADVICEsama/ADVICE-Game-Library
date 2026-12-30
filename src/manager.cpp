@@ -1,5 +1,6 @@
 #include "Share.h"
 #include "Admin.h"
+#include "PackFiles.h"
 #include "LibrarySetup.h"
 #include "PointerProbe.h"
 #include <QQmlApplicationEngine>
@@ -278,7 +279,9 @@ static int runWorkspace(QGuiApplication &app,bool software,const QStringList &fl
     {
         Admin model(base,qa);
         PointerProbe pointer;
+        PackFiles packFiles;
         QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("packFiles",&packFiles);
         Share poster(engine);
 
         if(qa&&flags.contains("--export-ui"))engine.rootContext()->setContextProperty("testExportDir",base+"/卡片包 测试");

@@ -5,6 +5,7 @@ Basic.AbstractButton {
     id:control
     height:48
     property int textSize:16
+    property string endSymbol:"export"
     hoverEnabled:true
     focusPolicy:Qt.StrongFocus
     HoverHandler {cursorShape:Qt.PointingHandCursor}
@@ -73,7 +74,7 @@ Basic.AbstractButton {
             opacity:control.held?.72:1
             Behavior on scale {ControlEase {over:control.over;down:control.held}}
             Behavior on opacity {ControlEase {over:control.over;down:control.held}}
-            Glyph {anchors.centerIn:parent;symbol:"export";ink:root.yellow;width:22;weight:3.2}
+            Glyph {anchors.centerIn:parent;symbol:control.endSymbol;ink:root.yellow;width:22;weight:3.2}
         }
     }
 }

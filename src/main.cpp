@@ -94,6 +94,7 @@ public:
 #endif
 
 #include "Reader.h"
+#include "PackFiles.h"
 
 // Read once per gesture so an OS preference change takes effect without a restart.
 bool Catalog::systemMotionAllowed() const {
@@ -262,6 +263,26 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,
         if(!QFile::remove(dest)||!QFile::copy(path,dest))return 78;
         {Reader r(catalog,images,true,true,dest);if(wait(r))return 79;r.unlock(pass);if(!wait(r))return 80;}
         {Reader r(catalog,images,true,true,dest);if(!wait(r))return 81;}
+        const auto copy=d.filePath("copy.mmcards"),plain=d.filePath("plain.mmcards");
+        auto bytes=[](const QString &file){QFile f(file);return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray();};
+        const auto original=bytes(path);
+        if(!QFile::copy(path,copy))return 201;
+        try{
+            try{PackFiles::convert(copy,copy,true,pass+"!",{},true);return 202;}catch(const QString &){}
+            if(bytes(copy)!=original)return 203;
+            PackFiles::convert(copy,copy,true,pass,"demo-new",false);
+            try{cards::unpack(bytes(copy),pass);return 204;}catch(const QString &){}
+            PackFiles::convert(copy,plain,true,"demo-new",{},true);
+            const auto entries=cards::unpack(original,pass);
+            if(cards::unpack(bytes(plain),{})!=entries||cards::unpack(bytes(copy),"demo-new")!=entries)return 205;
+            auto damaged=bytes(plain);damaged[10]^=1;
+            try{cards::unpack(damaged,{});return 206;}catch(const QString &){}
+            const auto cache=d.filePath("newlocal");
+            {Reader r(catalog,images,true,true,cache);r.open();r.testOpen(plain,{});if(!wait(r)||!bytes(cache).startsWith("MMLOCAL1"))return 207;}
+            {Reader r(catalog,images,true,true,cache);if(!wait(r))return 208;}
+            PackFiles::convert(plain,plain,false,{},"demo-back",false);
+            if(cards::unpack(bytes(plain),"demo-back")!=entries)return 209;
+        }catch(const QString &error){qWarning()<<error;return 210;}
         qInfo()<<"local restore, replacement, bad password and migration passed";delete images;return 0;
     }
     const bool editProbe=bench&&mobile&&args.contains("--qa-edit");
@@ -269,8 +290,10 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,
     if(editProbe)editTestDir=std::make_unique<QTemporaryDir>();
     const auto editPath=editProbe?editTestDir->filePath("test.mmcards"):QString();
     Reader reader(catalog,images,test,standalone||mobile,editPath,incoming);
+    PackFiles packFiles;
     QQmlApplicationEngine engine;
     auto ctx=engine.rootContext();
+    ctx->setContextProperty("packFiles",&packFiles);
     engine.addImageProvider("cards",images);
     Share poster(engine);
     poster.readCard=[images](const QString &id){return images->requestImage(id,nullptr,QSize(1600,1600));};

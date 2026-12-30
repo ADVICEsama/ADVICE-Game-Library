@@ -86,6 +86,21 @@ static void runChecks(){
     store.perform("games/G0001",{{"summaryZh","第一段\n\n第二段"},{"useTranslated",true}});
     auto translated=read(viewPath);
     require(translated.contains("第一段\\n\\n第二段")&&!translated.contains("first")&&!translated.contains("summaryZh")&&!translated.contains("useTranslated"),"translation publish");
+    {
+        const QString output=root+"/copies",file=output+"/测试.mmcards";
+        Obj options{{"saveAs",true},{"fileName","测试.mmcards"},{"output",output},{"packPassword","demo-500"}};
+        store.perform("export",options);
+        const auto original=read(file);
+        require(original.startsWith("MMCARDS1"),"encrypted copy with custom name");
+        options["publicPackage"]=true;options.remove("packPassword");
+        const auto second=store.perform("export",options)["alternate"].toString();
+        require(!second.isEmpty()&&read(file)==original,"save as must not overwrite");
+        const auto data=read(output+"/"+second);
+        require(data.startsWith("MMPUBLIC")&&!data.contains("canary")&&
+                cards::unpack(data,{})==cards::unpack(original,"demo-500"),"public copy matches shared data");
+        options["fileName"]="../outside";
+        try{store.perform("export",options);throw 2;}catch(const QString&){}
+    }
     auto saved=json(path).object()["games"].toArray().first().toObject();
     require(saved["summary"]=="first\n\nsecond"&&saved["summaryZh"]=="第一段\n\n第二段","original preserved");
     store.perform("games/G0001",{{"summaryZh",saved["summaryZh"]},{"useTranslated",false}});
