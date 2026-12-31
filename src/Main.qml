@@ -1409,7 +1409,7 @@ Window {
         }
     }
     Timer {
-        running:benchMode && !Qt.application.arguments.includes("--test-share") && !Qt.application.arguments.includes("--qa-consent") && !Qt.application.arguments.includes("--qa-incoming") && typeof pointerProbe==="undefined" && typeof designProbe==="undefined";repeat:true;interval:300
+        running:benchMode && !Qt.application.arguments.includes("--qa-shelf") && !Qt.application.arguments.includes("--test-share") && !Qt.application.arguments.includes("--qa-consent") && !Qt.application.arguments.includes("--qa-incoming") && typeof pointerProbe==="undefined" && typeof designProbe==="undefined";repeat:true;interval:300
         property int phase:0
         property int step:0
         property int trial:0

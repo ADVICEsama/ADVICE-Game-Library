@@ -42,7 +42,7 @@ static void runChecks(){
     require(fixture.isValid(),"temp");
     auto root=fixture.path();
     auto path=root+"/data/games.json";
-    Obj library{{"schemaVersion",2},{"games",Arr{}},{"sources",Obj{{"S1",Obj{{"label","QA"}}}}}};
+    Obj library{{"libraryId",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"schemaVersion",2},{"games",Arr{}},{"sources",Obj{{"S1",Obj{{"label","QA"}}}}}};
     write(path,compact(library));
     Obj settings{{"ai",Obj{{"apiKey","secret-canary"}}}};
     write(root+"/data/settings.json",compact(settings));
@@ -92,6 +92,13 @@ static void runChecks(){
         store.perform("export",options);
         const auto original=read(file);
         require(original.startsWith("MMCARDS1"),"encrypted copy with custom name");
+        options["deltaBase"]=file;
+        auto pair=store.perform("export",options)["files"].toArray();
+        require(pair.size()==2&&read(file)==original,"preserve base and produce two files");
+        auto diff=cards::unpack(read(output+"/"+pair[1].toString()),"demo-500");
+        auto envelope=Shelf::document(diff);
+        require(envelope["base"]==delta::sha(original)&&envelope["changed"].toArray().isEmpty()
+                &&envelope["target"]==delta::sha(read(output+"/"+pair[0].toString())),"delta and full pair");
         options["publicPackage"]=true;options.remove("packPassword");
         const auto second=store.perform("export",options)["alternate"].toString();
         require(!second.isEmpty()&&read(file)==original,"save as must not overwrite");

@@ -6,6 +6,8 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
+from contextlib import ExitStack
 from pathlib import Path
 import secrets
 import threading
@@ -111,10 +113,24 @@ class Handler(BaseHTTPRequestHandler):
         if status != 200:
             return self.reply(status)
         try:
-            with self.server.package.open("rb") as stream:
+            with ExitStack() as stack:
+                stream = stack.enter_context(self.server.package.open("rb"))
                 stat = inspect_pack(stream)
-                if obj.get("sha256") == self.server.digest(stream, stat):
+                current = self.server.digest(stream, stat)
+                base = obj.get("sha256")
+                if base == current:
                     return self.reply(204)
+                if obj.get("delta") == 1 and isinstance(base, str) and re.fullmatch("[a-f0-9]{64}", base):
+                    updates = self.server.package.parent / "updates"
+                    patch = updates / f"{base}-{current}.mmcards"
+                    try:
+                        if not updates.is_symlink() and not patch.is_symlink() and patch.is_file():
+                            candidate = stack.enter_context(patch.open("rb"))
+                            info = inspect_pack(candidate)
+                            if info.st_size < stat.st_size:
+                                stream, stat = candidate, info
+                    except (OSError, ValueError):
+                        pass  # An incomplete companion never makes the full release unavailable.
                 self.reply(200, stat.st_size)
                 try:
                     for block in iter(lambda: stream.read(262144), b""):

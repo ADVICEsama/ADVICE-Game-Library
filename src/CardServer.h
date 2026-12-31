@@ -24,7 +24,7 @@ inline QString stamp(const QString &cache){
 // Runs only on Reader's worker thread. Never follow a redirect carrying credentials.
 inline QByteArray fetch(QString base,QString login,QString digest){
     const auto url=base+"/v1/cards";
-    const auto json=QJsonDocument(QJsonObject{{"password",login},{"sha256",digest}}).toJson(QJsonDocument::Compact);
+    const auto json=QJsonDocument(QJsonObject{{"password",login},{"sha256",digest},{"delta",digest.isEmpty()?0:1}}).toJson(QJsonDocument::Compact);
     QByteArray bytes;
     int status=0;
 #ifdef Q_OS_ANDROID

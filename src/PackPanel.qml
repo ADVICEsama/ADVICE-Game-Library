@@ -32,6 +32,7 @@ Basic.Popup {
     property bool compactExport:false
     property bool forgot:false
     property bool remember:true
+    property string deltaBase:""
     property bool plainExport:false
     property bool removePass:false
     property bool replace:false
@@ -63,7 +64,7 @@ Basic.Popup {
     function showFor(library){
         if(working)return
         packFiles.reset();clearKeys()
-        managing=!library;plainExport=false;removePass=false;replace=false;saved=false;issue=""
+        managing=!library;deltaBase="";plainExport=false;removePass=false;replace=false;saved=false;issue=""
         if(manager){
             saveCopy=false;forgot=false;remember=true
             fileName.text="猫猫游戏库-"+Qt.formatDateTime(new Date(),"yyyy-MM-dd-HHmmss")
@@ -102,7 +103,7 @@ Basic.Popup {
         if(managing){
             packFiles.apply(oldKey.text,removePass?"":newKey.text,removePass,!replace)
         }else if(manager){
-            exportRequested({mode:"cards",packPassword:plainExport?"":exportKey.text,publicPackage:plainExport,
+            exportRequested({mode:"cards",deltaBase:plainExport?"":deltaBase,packPassword:plainExport?"":exportKey.text,publicPackage:plainExport,
                 rememberPassword:remember,saveAs:saveCopy,fileName:fileName.text,output:folder.text.trim(),compact:compactExport})
         }else if(!libraryReader.busy){
             issue="";writing=true
@@ -384,6 +385,18 @@ Basic.Popup {
                             }
                         }
                         Rectangle {width:parent.width;height:1;color:root.line}
+                        Column {visible:!pack.plainExport;width:parent.width;spacing:4
+                            Tap {width:parent.width;height:44;text:pack.deltaBase?"取消增量包":"另生成增量包"
+                                onClicked:{pack.deltaBase=pack.deltaBase?"":catalog.chooseBasePack();surface.forceActiveFocus()}
+                                contentItem:Row {spacing:8
+                                    Glyph {symbol:pack.deltaBase?"close":"plus";width:18;anchors.verticalCenter:parent.verticalCenter;ink:root.ink}
+                                    Label {height:parent.height;text:pack.deltaBase?"取消增量包":"另生成增量包";font.bold:true}
+                                    Label {height:parent.height;width:Math.max(52,parent.width-133);elide:Text.ElideMiddle;horizontalAlignment:Text.AlignRight
+                                        text:pack.deltaBase?pack.deltaBase.split("/").pop():"选择上一版";color:root.dim}
+                                }
+                            }
+                            Hint {visible:!!pack.deltaBase;text:"同时保留完整包。两版须同库、同密码。"}
+                        }
                         Toggle {title:"密码保护";value:!pack.plainExport;onClicked:{pack.plainExport=!pack.plainExport;if(pack.plainExport)pack.saveCopy=true}}
                     }
                     Column {

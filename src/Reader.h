@@ -4,6 +4,7 @@
 #include "CardServer.h"
 #include "MobileCards.h"
 #include "Transfer.h"
+#include "Delta.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -442,8 +443,7 @@ private:
         QString digest;
         if(!server.isEmpty()&&unlocked&&saved()){
             QSettings meta(cache+".ini",QSettings::IniFormat);
-            if(server==meta.value("server").toString()&&cardserver::stamp(cache)==meta.value("stamp").toString())
-                digest=meta.value("sha256").toString();
+            if(server==meta.value("server").toString())digest=delta::cleanBase(cache);
         }
         const bool local=server.isEmpty()&&!localSource.isEmpty()&&selected==localSource;
         const bool previous=local&&!restoreTo.isEmpty();
@@ -460,7 +460,7 @@ private:
                 if(!server.isEmpty()){
                     encrypted=cardserver::fetch(server,login,digest);
                     if(encrypted.isEmpty())return;
-                    *latest=QString::fromLatin1(QCryptographicHash::hash(encrypted,QCryptographicHash::Sha256).toHex());
+                    *latest=delta::sha(encrypted);
                 }else{
                     QString src=path;
 #ifdef Q_OS_ANDROID
@@ -489,8 +489,20 @@ private:
                 const bool plain=encrypted.startsWith("MMPUBLIC")&&server.isEmpty()&&!local;
                 if(!plain&&!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
                 if(!plain&&password.isEmpty()&&key.size()!=32)throw QStringLiteral("该卡片包已加密，请输入原密码。");
+                if(!plain&&!local&&server.isEmpty())*latest=delta::sha(encrypted);
                 *data=cards::unpack(encrypted,password,&key);
                 auto doc=Shelf::document(*data);
+                const bool incremental=doc.contains("shelfDelta");
+                if(incremental&&(local||plain||fork||test||Shelf::identity(doc).isEmpty()))
+                    throw QStringLiteral("增量包只能更新已有游戏库，请关闭「作为独立库」或选择完整包。");
+                if(!test&&!QDir().mkpath(QFileInfo(store.home).absolutePath()))throw QStringLiteral("无法创建本地游戏库。");
+                QLockFile lock(store.home+".shelf.lock");
+                if(!test&&!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
+                if(!test&&!local)store.identifyHome();
+                if(incremental){
+                    *latest=delta::merge(store.target(doc),*data,doc);
+                    doc=Shelf::document(*data);
+                }
                 Shelf::validate(doc,*data);
                 *raw=doc;
                 if(test)return;
@@ -499,14 +511,16 @@ private:
                     doc["libraryId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
                     *raw=doc;(*data)["data/games.js"]=mobile::payload(doc);
                 }
-                if(!QDir().mkpath(QFileInfo(store.home).absolutePath()))throw QStringLiteral("无法创建本地游戏库。");
-                QLockFile lock(store.home+".shelf.lock");
-                if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
-                if(!local){store.identifyHome();*location=store.target(doc);}
+                if(!local)*location=store.target(doc);
                 const auto &dest=*location;
                 // Finish writing the replacement before rotating the one-deep backup.
                 const auto backup=[&]{Shelf::backup(dest);};
-                if(plain||newIdentity||previous)mobile::write(dest,*data,{},false,backup);
+                if(!server.isEmpty()&&QFileInfo(dest).isFile()){
+                    QSettings meta(dest+".ini",QSettings::IniFormat);
+                    if(meta.value("modified").toBool()||(!digest.isEmpty()&&delta::cleanBase(dest)!=digest))
+                        throw QStringLiteral("本库已有本地修改或版本已变化，未覆盖。请先另存后再导入完整包。");
+                }
+                if(plain||newIdentity||previous||incremental)mobile::write(dest,*data,{},false,backup);
                 else if(!password.isEmpty()){
                     const auto wrapped=cards::protect(key,true);
                     if(wrapped.isEmpty())throw QStringLiteral("无法保存本机凭据，请检查系统密钥存储。");
@@ -517,7 +531,7 @@ private:
                     if(!local)backup();
                     if(!out.commit())throw QStringLiteral("无法保存游戏库，原库未改动。");
                 }
-                if(!local||previous)QSettings(dest+".ini",QSettings::IniFormat).setValue("consented",false);
+                if(!local||previous)delta::mark(dest,newIdentity?QString():*latest,server);
                 Shelf::index(dest,doc,*data,!local||previous);
             }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
         });
@@ -530,13 +544,6 @@ private:
                     message="本地已是最新版本，无需重复下载。";emit changed();return;
                 }
                 cache=*location;
-                if(!testing&&(!local||previous)){
-                    QSettings meta(cache+".ini",QSettings::IniFormat);
-                    if(!server.isEmpty()){
-                        serverAddress=server;meta.setValue("server",server);
-                        meta.setValue("stamp",cardserver::stamp(cache));meta.setValue("sha256",*latest);
-                    }else{meta.remove("stamp");meta.remove("sha256");}
-                }
                 openedPath=!local&&server.isEmpty()?selected:QString();localSource.clear();restoreTo.clear();
                 document=*raw;
                 data->remove("data/games.js");

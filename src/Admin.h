@@ -778,6 +778,15 @@ public:
     Q_INVOKABLE bool openViewer(){
         return !testing&&QProcess::startDetached(QCoreApplication::applicationFilePath(),QStringList{"--viewer","--site",base+"/site"});
     }
+    Q_INVOKABLE QString chooseBasePack(){
+        if(testing)return {};
+        wchar_t name[32768]={};OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);
+        dialog.lpstrFile=name;dialog.nMaxFile=32768;dialog.hwndOwner=GetActiveWindow();
+        dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+        dialog.lpstrFilter=L"上一版加密卡片包\0*.mmcards\0\0";
+        if(!GetOpenFileNameW(&dialog))return {};
+        return QDir::fromNativeSeparators(QString::fromWCharArray(name));
+    }
     Q_INVOKABLE QString choose(bool html){
         if(testing)return {};
         wchar_t name[32768]={};OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);

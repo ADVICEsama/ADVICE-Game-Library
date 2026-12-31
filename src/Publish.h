@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeData.h"
 #include "CardPack.h"
+#include "Delta.h"
 #include <windows.h>
 #include <functional>
 namespace native {
@@ -113,18 +114,30 @@ struct Publication {
         const auto name=(newFile?title:"猫猫游戏库-游戏卡片-"+stamp)+".mmcards";
         const auto file=QDir(temp.path()).filePath(name);
         write(file,cards::pack(files,password,plain));
+        QString patch;
+        if(!plain&&!options["deltaBase"].toString().isEmpty()){
+            report(70,"比较上一版，生成加密增量包");
+            patch=delta::generate(options["deltaBase"].toString(),file,password);
+        }
         report(90,"保存卡片包");
         QStringList renamed;
         if(!QFileInfo(destination).isDir())QDir().mkpath(destination);
-        copyError=deliver(file,destination,renamed,newFile);
+        copyError=deliver(file,destination,renamed,newFile||!patch.isEmpty());
         if(copyError){
             fallback=destination;
             output=QDir(QDir::cleanPath(defaultExportDir(base))).filePath("另存-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz"));
             require(QDir().mkpath(output),"无法建立备用导出目录");
             require(deliver(file,output,renamed,newFile)==ERROR_SUCCESS,"无法将文件复制到备用导出目录");
         }
+        Arr exported{renamed.isEmpty()?name:renamed.first()};
+        if(!patch.isEmpty()){
+            QStringList alternatives;
+            require(deliver(patch,output,alternatives,false)==ERROR_SUCCESS&&alternatives.isEmpty(),
+                "完整包已保存，但增量包写入失败，请换一个可写目录。");
+            exported.append(QFileInfo(patch).fileName());
+        }
         report(100,"导出完成");
-        return {{"files",Arr{renamed.isEmpty()?name:renamed.first()}},{"fallback",fallback},{"copyError",int(copyError)},
+        return {{"files",exported},{"fallback",fallback},{"copyError",int(copyError)},
                 {"alternate",renamed.join("、")},{"output",output},{"count",int(db["games"].toArray().size())},
                 {"covered",covered},{"unavailable",unavailable},{"mode","cards"}};
     }

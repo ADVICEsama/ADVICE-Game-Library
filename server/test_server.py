@@ -54,6 +54,27 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Service(self.path, "test", 0)
 
+    def test_delta(self):
+        full = self.path.read_bytes()
+        base = hashlib.sha256(b"prior").hexdigest()
+        current = hashlib.sha256(full).hexdigest()
+        updates = self.path.parent / "updates"
+        updates.mkdir()
+        path = updates / f"{base}-{current}.mmcards"
+        data = {"password": "test-only", "sha256": base, "delta": 1}
+        request = lambda: self.post(body=json.dumps(data).encode())
+        self.assertEqual(request(), (200, full))
+        for invalid in [b"bad", packet(b"this patch is too large")]:
+            path.write_bytes(invalid)
+            self.assertEqual(request(), (200, full))
+        path.write_bytes(packet(b"diff"))
+        self.assertEqual(request(), (200, packet(b"diff")))
+        self.assertEqual(self.post(digest=base), (200, full))
+        data["password"] = "wrong"
+        self.assertEqual(request(), (401, b""))
+        data.update(password="test-only", sha256=current)
+        self.assertEqual(request(), (204, b""))
+
     def test_protocol(self):
         self.assertEqual(self.post(path="/anything"), (404, b""))
         self.assertEqual(self.post(body=b"{}"), (400, b""))

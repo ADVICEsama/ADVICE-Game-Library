@@ -127,6 +127,32 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         reader.transferGames({"G42"},target,true);
         if(!pump()||count(dest)!=39||count(shelf.home)!=2199||catalog.locate("G42")<0)return 252;
         if(!QDir().rmdir(blocked)||!QFile::rename(blocked+".save",blocked))return 253;
+        auto sample=pack("潮汐档案","第一册",2200);
+        const auto primary="media/thumb/sample.png",archive="media/full/old.png";
+        cards::Index original{{"data/games.js",mobile::payload(sample)},{primary,"existing"},{archive,"removed"}};
+        auto revised=sample;
+        auto games=sample["games"].toArray();games.removeFirst();
+        games.prepend(QJsonObject{{"id","extra"},{"name","新作品"},{"cover",QJsonObject{{"thumb",primary}}}});
+        games.replace(1,QJsonObject{{"id","G1"},{"name","修改后"},{"cover",QJsonObject{{"thumb","media/thumb/new.png"}}}});
+        revised["games"]=games;
+        cards::Index updated{{"data/games.js",mobile::payload(revised)},{primary,"existing"},{"media/thumb/new.png","added"}};
+        const QString secret="test-51",firstFile=base+"/v1.mmcards",secondFile=base+"/v2.mmcards";
+        mobile::write(firstFile,original,secret);mobile::write(secondFile,updated,secret);
+        const auto patch=delta::generate(firstFile,secondFile,secret);
+        qInfo()<<"shelf-delta-bytes"<<QFileInfo(patch).size()<<"full-bytes"<<QFileInfo(secondFile).size();
+        if(QFileInfo(patch).size()>=QFileInfo(secondFile).size()/5)return 259;
+        reader.testOpen(firstFile,secret);
+        if(!pump())return 254;
+        const auto local=shelf.target(sample);
+        auto payload=cards::unpack(contents(patch),secret);
+        auto meta=Shelf::document(payload);
+        if(meta["changed"].toArray().size()!=2||payload.contains(primary)||payload.size()!=2)return 255;
+        auto bad=meta;bad["result"]="invalid";
+        try{delta::merge(local,payload,bad);return 256;}catch(const QString &){}
+        reader.testOpen(patch,secret);
+        if(!pump()||Shelf::readLocal(local)!=updated||Shelf::readLocal(local+".previous")!=original
+           ||delta::cleanBase(local)!=delta::sha(contents(secondFile))||catalog.locate("extra")<0)return 257;
+        try{delta::merge(local,payload,meta);return 258;}catch(const QString &){}
         qInfo()<<"shelf tests passed";return 0;
     }catch(const QString &s){qWarning()<<s;return 237;}
 }
