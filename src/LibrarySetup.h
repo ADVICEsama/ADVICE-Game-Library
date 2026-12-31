@@ -11,6 +11,7 @@
 class LibrarySetup final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString recent READ recent CONSTANT)
+    Q_PROPERTY(QStringList sources READ sources CONSTANT)
     Q_PROPERTY(int motion READ motion CONSTANT)
     Q_PROPERTY(bool lite READ lite CONSTANT)
     Q_PROPERTY(QString suggested READ suggested CONSTANT)
@@ -120,6 +121,11 @@ public:
     bool lite()const{
         return QSettings(QSettings::IniFormat,QSettings::UserScope,"MaoMaoOpen","NativePreview").value("ui/lite",0).toBool();
     }
+    QStringList sources()const{
+        auto paths=QSettings("MaoMaoOpen","Libraries").value("sources").toStringList();
+        if(!recent().isEmpty())paths.prepend(recent());
+        paths.removeDuplicates();return paths.mid(0,12);
+    }
     QString recent()const{return QSettings("MaoMaoOpen","Libraries").value("recent").toString();}
     QString suggested()const{return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)+"/MaoMaoLibraries";}
     Q_INVOKABLE QString browse(QString current){
@@ -224,7 +230,13 @@ public:
         connect(watcher,&QFutureWatcher<QStringList>::finished,this,[this,watcher]{
             auto result=watcher->result();watcher->deleteLater();working=false;
             if(result[0].isEmpty()){emit failed(result[1]);return;}
-            selected=result[0];if(!QCoreApplication::arguments().contains("--qa-first-run")&&!QCoreApplication::arguments().contains("--qa-home-drop"))QSettings("MaoMaoOpen","Libraries").setValue("recent",selected);emit ready();
+            selected=result[0];
+            if(!QCoreApplication::arguments().contains("--qa-first-run")&&!QCoreApplication::arguments().contains("--qa-home-drop")){
+                auto paths=sources();paths.removeAll(selected);paths.prepend(selected);
+                QSettings prefs("MaoMaoOpen","Libraries");
+                prefs.setValue("sources",paths.mid(0,12));prefs.setValue("recent",selected);
+            }
+            emit ready();
         });
         watcher->setFuture(QtConcurrent::run([=]()->QStringList{
             try{return {prepare(mode,path,title,source)};}catch(const QString &e){return {QString(),e};}

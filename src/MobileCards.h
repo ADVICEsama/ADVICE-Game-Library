@@ -2,6 +2,7 @@
 #include "CardPack.h"
 #include "Drives.h"
 #include <QImageReader>
+#include <functional>
 
 namespace mobile {
 inline QJsonObject emptyLibrary(){
@@ -16,7 +17,8 @@ inline QByteArray payload(const QJsonObject &doc){
     return "window.GAME_DATA = "+QJsonDocument(doc).toJson(QJsonDocument::Compact)+";";
 }
 // Stream one authenticated MMCARDS1 chunk at a time, including for large image libraries.
-inline void write(const QString &path,const cards::Index &entries,const QString &password,bool publishPublic=false){
+inline void write(const QString &path,const cards::Index &entries,const QString &password,bool publishPublic=false,
+                  const std::function<void()> &beforeReplace={}){
     const bool local=password.isEmpty();
     qint64 total=0;
     for(auto i=entries.cbegin();i!=entries.cend();++i){
@@ -83,6 +85,10 @@ inline void write(const QString &path,const cards::Index &entries,const QString 
         append(i.value());
     }
     if(!buf.isEmpty())flush();
+    if(beforeReplace){
+        if(!out.flush())throw QStringLiteral("未能写入新版本，原库未改动。");
+        beforeReplace();
+    }
     if(!out.commit())throw QStringLiteral("保存失败，请检查剩余空间。");
 }
 inline void cover(QJsonObject &game,cards::Index &entries,const QString &uri){

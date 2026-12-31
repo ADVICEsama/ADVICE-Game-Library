@@ -3,6 +3,7 @@
 #include "CardPack.h"
 #include "CardServer.h"
 #include "MobileCards.h"
+#include "Shelf.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -38,6 +39,17 @@ class Reader final: public QObject{
     Q_PROPERTY(QString message MEMBER message NOTIFY changed)
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool high MEMBER high NOTIFY changed)
+    Q_PROPERTY(QVariantList libraries MEMBER libraries NOTIFY shelfChanged)
+    Q_PROPERTY(bool scanning MEMBER scanning NOTIFY shelfChanged)
+    Q_PROPERTY(QString shelfError MEMBER shelfError NOTIFY shelfChanged)
+    Q_PROPERTY(bool separate MEMBER separate NOTIFY changed)
+    Q_PROPERTY(QString localTitle MEMBER localTitle NOTIFY changed)
+    Shelf shelf;
+    QVariantList libraries;
+    QString shelfError,localTitle,shelfQuery,jumpTarget,localSource,restoreTo;
+    bool scanning=false,archived=false,separate=false;
+    int revision=0;
+    QThread *scanner=nullptr;
     Catalog &model;
     CardImages *provider;
     QString selected,cache,file,message,serverAddress;
@@ -49,6 +61,18 @@ class Reader final: public QObject{
     QString openedPath;
     QString pendingExport;
     mobile::Selection selection;
+    void rememberActive(){
+        if(testing)return;
+        shelf.activate(cache);
+        QSettings meta(cache+".ini",QSettings::IniFormat);
+        meta.setValue("consented",accepted);meta.setValue("archived",false);
+        serverAddress=meta.value("server").toString();
+        localTitle=QJsonDocument::fromJson(Shelf::readIndex(cache+".labels")).object()["title"].toString();
+    }
+    void focusGame(){
+        const auto id=std::exchange(jumpTarget,QString());
+        if(!id.isEmpty())emit gameRequested(id);
+    }
     void finishEdit(const QString &error){
         busy=false;choosing=false;
         if(!pendingExport.isEmpty()){QFile::remove(pendingExport);pendingExport.clear();}
@@ -86,23 +110,24 @@ class Reader final: public QObject{
         finishEdit(result=="ok"?QString():result=="cancel"?"已取消导出":"导出失败，请检查文件夹和剩余空间。");
     }
 #endif
-    void writeDocument(QString id,QVariantMap values,bool remove,QString uri,QString password,bool exporting=false){
-        if(busy||(!editing&&!exporting))return;
+    void writeDocument(QString id,QVariantMap values,bool remove,QString uri,QString password,bool exporting=false,QString newTitle={}){
+        if(busy||(!editing&&!exporting&&newTitle.isEmpty()))return;
         const bool plain=exporting&&values.value("publicPackage").toBool();
-        if(!unlocked&&(!requiredPack()||saved()||exporting||remove||!id.isEmpty())){
+        if(newTitle.isEmpty()&&!unlocked&&(!requiredPack()||saved()||exporting||remove||!id.isEmpty())){
             emit editFinished("请先打开本地游戏库。");return;
         }
         busy=true;emit changed();
         struct Job {QJsonObject doc;cards::Index files;QString error;QByteArray json;};
         auto job=std::make_shared<Job>();
-        job->doc=unlocked?document:mobile::emptyLibrary();
+        job->doc=unlocked&&newTitle.isEmpty()?document:mobile::emptyLibrary();
+        if(!newTitle.isEmpty())job->doc["profile"]=QJsonObject{{"title",newTitle}};
         if(exporting&&(values.contains("notice")||values.contains("disclaimer")||values.contains("adultOnly"))){
             auto profile=job->doc["profile"].toObject();
             for(QString key:{"notice","disclaimer","adultOnly"})
                 if(values.contains(key))profile[key]=QJsonValue::fromVariant(values.value(key));
             job->doc["profile"]=profile;
         }
-        if(unlocked){QReadLocker guard(&provider->lock);job->files=provider->images;}
+        if(unlocked&&newTitle.isEmpty()){QReadLocker guard(&provider->lock);job->files=provider->images;}
         if(exporting)pendingExport=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/export-"+QUuid::createUuid().toString(QUuid::Id128)+".mmcards";
 #ifdef Q_OS_WIN
         if(exporting){
@@ -127,21 +152,22 @@ class Reader final: public QObject{
             }
         }
 #endif
-        const auto output=exporting?pendingExport:cache;
+        const auto output=exporting?pendingExport:newTitle.isEmpty()?cache:shelf.target(job->doc);
 #ifdef Q_OS_WIN
         pendingExport.clear();
 #endif
-        worker=QThread::create([job,id,values,remove,uri,password,exporting,plain,chosen=selection,path=output]{
+        worker=QThread::create([job,id,values,remove,uri,password,exporting,plain,chosen=selection,path=output,newTitle]{
             try{
                 if(exporting&&values.contains("drives"))job->doc["drives"]=storage::normalize(QJsonObject::fromVariantMap(values.value("drives").toMap()));
-                if(!exporting)mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
+                if(!exporting&&newTitle.isEmpty())mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
                 job->json=mobile::payload(job->doc);
                 job->files["data/games.js"]=job->json;
                 mobile::write(path,job->files,password,plain);
                 job->files.remove("data/games.js");
+                if(!exporting)Shelf::index(path,job->doc,job->files,true);
             }catch(const QString &why){job->error=why;}catch(...){job->error="保存未完成，请检查剩余空间。";}
         });
-        connect(worker,&QThread::finished,this,[this,job,exporting]{
+        connect(worker,&QThread::finished,this,[this,job,exporting,output,newTitle]{
             worker->deleteLater();worker=nullptr;
             if(!job->error.isEmpty()){finishEdit(job->error);return;}
             if(exporting){
@@ -151,18 +177,20 @@ class Reader final: public QObject{
                 pendingExport.clear();
 #endif
             }else{
+                cache=output;
+                if(!newTitle.isEmpty())openedPath.clear();
                 document=job->doc;
                 {QWriteLocker guard(&provider->lock);provider->images.swap(job->files);}
-                model.parse("image://cards/"+QUuid::createUuid().toString(QUuid::Id128)+"/",job->json,false);
+                model.parseDocument("image://cards/"+Shelf::fresh()+"/",job->doc,false);
                 if(!unlocked)model.acceptNotice();
-                unlocked=true;accepted=true;visible=false;selected.clear();file.clear();message.clear();emit imported();
+                unlocked=true;accepted=true;rememberActive();visible=false;selected.clear();file.clear();message.clear();emit imported();
             }
             finishEdit({});
         });
         worker->start();
     }
     void choose(const QString &path){
-        publicFile=false;
+        publicFile=false;separate=false;localSource.clear();restoreTo.clear();jumpTarget.clear();
 #ifdef Q_OS_WIN
         QFile probe(path);
         if(probe.open(QIODevice::ReadOnly))publicFile=probe.read(8)=="MMPUBLIC";
@@ -176,6 +204,8 @@ public:
         accepted=model.shell||model.noticeAccepted();
         visible=!accepted||requiredPack();
         if(test&&!qaCache.isEmpty()){testing=false;cache=qaCache;}
+        shelf.home=cache;
+        if(!testing)cache=shelf.last();
         if(!test)serverAddress=QSettings(cache+".ini",QSettings::IniFormat).value("server").toString();
         autoLoad=loadLocal||requiredPack();
         if(!incoming.isEmpty()){
@@ -242,7 +272,7 @@ public:
         writeDocument({},settings,false,{},plain?QString():password,true);
     }
     bool waiting=false;
-    ~Reader(){if(worker){worker->wait();delete worker;}}
+    ~Reader(){if(scanner){scanner->requestInterruption();scanner->wait();delete scanner;}if(worker){worker->wait();delete worker;}}
     bool saved()const{return !testing&&QFileInfo(cache).isFile();}
     bool requiredPack()const{return model.shell&&!unlocked;}
     Q_INVOKABLE void refresh(bool enable){
@@ -255,15 +285,15 @@ public:
     Q_INVOKABLE void consent(){
         accepted=true;if(!requiredPack())model.acceptNotice();
         if(!unlocked&&autoLoad&&saved()&&selected.isEmpty()){useLast();return;}
-        visible=requiredPack()||!selected.isEmpty();emit changed();
+        visible=requiredPack()||!selected.isEmpty();if(unlocked)rememberActive();emit changed();if(!visible)focusGame();
     }
-    Q_INVOKABLE void open(){if(busy)return;selected.clear();file.clear();message.clear();visible=true;emit changed();}
+    Q_INVOKABLE void open(){if(busy)return;separate=false;publicFile=false;localSource.clear();restoreTo.clear();jumpTarget.clear();selected.clear();file.clear();message.clear();visible=true;emit changed();}
     Q_INVOKABLE void cancel(){
         if(busy)return;
         if(!accepted||requiredPack()){QCoreApplication::quit();return;}
         visible=false;emit changed();
     }
-    Q_INVOKABLE void useLast(){if(!busy&&saved()&&accepted){selected=cache;visible=true;file.clear();unlock({});}}
+    Q_INVOKABLE void useLast(){if(!busy&&saved()&&accepted){selected=cache;localSource=cache;restoreTo.clear();separate=false;visible=true;file.clear();unlock({});}}
 #ifdef Q_OS_WIN
     Q_INVOKABLE bool dropPack(const QList<QUrl> &urls){
         if(!visible||busy||!accepted)return false;
@@ -296,7 +326,7 @@ public:
 #endif
     }
     void simulateIncoming(const QString &path){if(testing){accepted=false;choose(path);}}
-    void testOpen(const QString &path,const QString &pass){selected=path;unlock(pass);}
+    void testOpen(const QString &path,const QString &pass){localSource.clear();restoreTo.clear();selected=path;unlock(pass);}
     Q_INVOKABLE void unlock(QString password){
         if(!accepted||busy||selected.isEmpty())return;
         startUnlock(password,{},{});
@@ -310,6 +340,63 @@ public:
         }catch(const QString &e){message=e;emit changed();}
     }
 private:
+    void startScan(){
+        const int ticket=revision;
+        auto result=std::make_shared<QVariantList>();
+        scanner=QThread::create([store=shelf,query=shelfQuery,hidden=archived,current=unlocked?cache:QString(),result]{
+            try{*result=store.browse(query,hidden,current);}catch(...){}
+        });
+        connect(scanner,&QThread::finished,this,[this,result,ticket]{
+            scanner->deleteLater();scanner=nullptr;
+            if(ticket!=revision){if(scanning)startScan();return;}
+            scanning=false;libraries=*result;emit shelfChanged();
+        });
+        scanner->start(QThread::LowPriority);
+    }
+public:
+    Q_INVOKABLE void scan(QString query,bool hidden){
+        if(testing)return;
+        shelfQuery=query.trimmed().left(90);archived=hidden;++revision;
+        scanning=true;shelfError.clear();emit shelfChanged();
+        if(scanner){scanner->requestInterruption();return;}
+        startScan();
+    }
+    Q_INVOKABLE void closeShelf(){
+        ++revision;scanning=false;
+        if(scanner)scanner->requestInterruption();
+        libraries.clear();shelfQuery.clear();emit shelfChanged();
+    }
+    Q_INVOKABLE void configure(QString slot,bool pin,bool hide,QString title,QString keeper,QString about){
+        const auto path=shelf.path(slot);
+        if(testing||busy||path.isEmpty()||!QFileInfo(path).isFile())return;
+        if(path==cache&&hide){shelfError="请切换到其他游戏库，再收起当前库。";emit shelfChanged();return;}
+        try{
+            QJsonObject labels{{"title",title.simplified().left(32)},{"keeper",keeper.simplified().left(32)},{"about",about.simplified().left(120)}};
+            Shelf::writeIndex(path+".labels",QJsonDocument(labels));
+            QSettings meta(path+".ini",QSettings::IniFormat);
+            meta.setValue("pinned",pin);meta.setValue("archived",hide);
+            if(cache==path){localTitle=labels["title"].toString();emit changed();}
+            scan(shelfQuery,archived);
+        }catch(...){shelfError="未能保存书架设置，请检查可用空间。";emit shelfChanged();}
+    }
+    Q_INVOKABLE void createLibrary(QString name){
+        name=name.simplified().left(32);
+        if(testing||name.isEmpty()||!accepted||busy||editing)return;
+        writeDocument({},{},false,{},{},false,name);
+    }
+    Q_INVOKABLE void switchLibrary(QString slot,QString game,bool previous){
+        const auto path=shelf.path(slot);
+        if(testing||busy||editing||!accepted||path.isEmpty())return;
+        if(!previous&&unlocked&&path==cache){
+            visible=false;emit changed();
+            if(!game.isEmpty()){emit imported();emit gameRequested(game);}
+            return;
+        }
+        selected=previous?path+".previous":path;localSource=selected;
+        restoreTo=previous?path:QString();jumpTarget=game;separate=false;publicFile=false;
+        file.clear();visible=true;unlock({});
+    }
+private:
     void startUnlock(QString password,QString server,QString login){
         QString digest;
         if(!server.isEmpty()&&unlocked&&saved()){
@@ -317,12 +404,16 @@ private:
             if(server==meta.value("server").toString()&&cardserver::stamp(cache)==meta.value("stamp").toString())
                 digest=meta.value("sha256").toString();
         }
-        busy=true;restoring=server.isEmpty()&&password.isEmpty()&&selected==cache;
+        const bool local=server.isEmpty()&&!localSource.isEmpty()&&selected==localSource;
+        const bool previous=local&&!restoreTo.isEmpty();
+        auto location=std::make_shared<QString>(previous?restoreTo:local?selected:cache);
+        busy=true;restoring=local&&password.isEmpty();
         message=!server.isEmpty()?"正在登录并检查更新，有新版时将下载并校验…":restoring?"正在打开本地卡片…":"正在校验口令和卡片资料…";emit changed();
         auto data=std::make_shared<cards::Index>();auto issue=std::make_shared<QString>();
         auto raw=std::make_shared<QJsonObject>();
         auto latest=std::make_shared<QString>();
-        worker=QThread::create([path=selected,password,data,issue,raw,dest=cache,test=testing,server,login,digest,latest]{
+        worker=QThread::create([path=selected,password,data,issue,raw,location,store=shelf,local,previous,
+                                fork=separate&&!local&&server.isEmpty(),test=testing,server,login,digest,latest]{
             try{
                 QByteArray encrypted;
                 if(!server.isEmpty()){
@@ -347,14 +438,14 @@ private:
                 }
                 QByteArray key;
                 const auto wipe=qScopeGuard([&]{key.fill(0);});
-                if(server.isEmpty()&&path==dest&&encrypted.startsWith("MMLOCAL1")){
+                if(local&&encrypted.startsWith("MMLOCAL1")){
                     cards::ensure(encrypted.size()>12);
                     auto n=qFromBigEndian<quint32>(encrypted.constData()+8);
                     cards::ensure(n&&n<=16384&&encrypted.size()>12+n);
                     if(password.isEmpty())key=cards::protect(encrypted.mid(12,n),false);
                     encrypted.remove(0,12+n);
                 }
-                const bool plain=encrypted.startsWith("MMPUBLIC")&&server.isEmpty()&&path!=dest;
+                const bool plain=encrypted.startsWith("MMPUBLIC")&&server.isEmpty()&&!local;
                 if(!plain&&!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
                 if(!plain&&password.isEmpty()&&key.size()!=32)throw QStringLiteral("该卡片包已加密，请输入原密码。");
                 *data=cards::unpack(encrypted,password,&key);
@@ -372,18 +463,35 @@ private:
                         cards::ensure(ref.isEmpty()||data->contains(ref));
                     }
                 }
-                if(!test&&plain)mobile::write(dest,*data,{});
-                else if(!test&&!password.isEmpty()){
+                if(test)return;
+                const bool newIdentity=fork||(!local&&Shelf::identity(doc).isEmpty());
+                if(newIdentity){
+                    doc["libraryId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+                    *raw=doc;(*data)["data/games.js"]=mobile::payload(doc);
+                }
+                if(!QDir().mkpath(QFileInfo(store.home).absolutePath()))throw QStringLiteral("无法创建本地游戏库。");
+                QLockFile lock(store.home+".shelf.lock");
+                if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
+                if(!local){store.identifyHome();*location=store.target(doc);}
+                const auto &dest=*location;
+                // Finish writing the replacement before rotating the one-deep backup.
+                const auto backup=[&]{Shelf::backup(dest);};
+                if(plain||newIdentity||previous)mobile::write(dest,*data,{},false,backup);
+                else if(!password.isEmpty()){
                     const auto wrapped=cards::protect(key,true);
                     if(wrapped.isEmpty())throw QStringLiteral("无法保存本机凭据，请检查系统密钥存储。");
                     const auto header="MMLOCAL1"+cards::number(wrapped.size())+wrapped;
                     QSaveFile out(dest);
-                    if(!QDir().mkpath(QFileInfo(dest).absolutePath())||!out.open(QIODevice::WriteOnly)||out.write(header)!=header.size()||out.write(encrypted)!=encrypted.size()||!out.commit())
+                    if(!QDir().mkpath(QFileInfo(dest).absolutePath())||!out.open(QIODevice::WriteOnly)||out.write(header)!=header.size()||out.write(encrypted)!=encrypted.size()||!out.flush())
                         throw QStringLiteral("无法保存加密包，请检查本机空间。");
+                    if(!local)backup();
+                    if(!out.commit())throw QStringLiteral("无法保存游戏库，原库未改动。");
                 }
+                if(!local||previous)QSettings(dest+".ini",QSettings::IniFormat).setValue("consented",false);
+                Shelf::index(dest,doc,*data,!local||previous);
             }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
         });
-        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,local=server.isEmpty()&&selected==cache]{
+        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,location,local,previous]{
             worker->deleteLater();worker=nullptr;busy=false;message=*issue;
             if(restoring&&!message.isEmpty())file="本地卡片包";
             restoring=false;
@@ -391,19 +499,21 @@ private:
                 if(!server.isEmpty()&&latest->isEmpty()){
                     message="本地已是最新版本，无需重复下载。";emit changed();return;
                 }
-                if(!testing&&!local){
+                cache=*location;
+                if(!testing&&(!local||previous)){
                     QSettings meta(cache+".ini",QSettings::IniFormat);
                     if(!server.isEmpty()){
                         serverAddress=server;meta.setValue("server",server);
                         meta.setValue("stamp",cardserver::stamp(cache));meta.setValue("sha256",*latest);
                     }else{meta.remove("stamp");meta.remove("sha256");}
                 }
-                openedPath=!local&&server.isEmpty()?selected:QString();
+                openedPath=!local&&server.isEmpty()?selected:QString();localSource.clear();restoreTo.clear();
                 document=*raw;
-                auto payload=data->take("data/games.js");
+                data->remove("data/games.js");
                 {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}
-                model.parse("image://cards/"+QUuid::createUuid().toString(QUuid::Id128)+"/",payload,false);
-                unlocked=true;accepted=model.noticeAccepted();visible=!accepted;selected.clear();file.clear();message.clear();emit imported();
+                model.parseDocument("image://cards/"+Shelf::fresh()+"/",document,false);
+                unlocked=true;separate=false;accepted=model.noticeAccepted();visible=!accepted;selected.clear();file.clear();message.clear();
+                rememberActive();emit imported();if(accepted)focusGame();
             }
             emit changed();
         });
@@ -412,6 +522,8 @@ private:
 signals:
     void changed();
     void imported();
+    void shelfChanged();
+    void gameRequested(QString gameId);
     void fileSelected();
     void editFinished(QString error);
     void coverSelected(QString result);

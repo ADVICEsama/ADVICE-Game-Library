@@ -37,7 +37,7 @@ Rectangle {
             id:browserTabs;y:60;x:22;width:parent.width-44;visible:modal.panel===1
             sections:[["界面外观","theme","主题 浅色 深色 动画 运行模式 渲染方式 低配 硬件 性能"],
                       ["目录浏览","library","封面密度 浏览方式 翻页 滚动 作品搜索 在线图片"],
-                      ["游戏库","source","导入卡片 在线更新 刷新目录 管理端 公告 声明 另存为 卡片包密码"],
+                      ["游戏库","source","书架 切换 导入卡片 在线更新 刷新目录 管理端 公告 声明 另存为 卡片包密码"],
                       ["本地记录","clock","迁移 收藏 历史 最近浏览 清空 搜索记录"]]
             onPicked:n=>{modal.confirm=-1;content.cancelFlick();content.contentY=0}
         }
@@ -69,6 +69,9 @@ Rectangle {
                     OptionRow {order:4;detail:"允许从卡片包指定的地址加载图片。";visible:catalog.canOnline;title:"在线图片";choices:["仅本地","允许加载"];current:root.online?1:0;onChoose:i=>{root.online=!!i;catalog.remember("online",i);root.apply()}}
                 }
                 SettingsGroup {visible:browserTabs.current===2;heading:"游戏库";marker:"03  /  LIBRARY"
+                    SettingRow {title:"我的书架";detail:"切换游戏库、跨库搜索或恢复更新前的版本。"
+                        Command {symbol:"library";title:"我的书架";width:parent.width;onClicked:{modal.close();root.openShelf()}}
+                    }
                     SettingRow {title:"更新游戏库";detail:"从本地导入 .mmcards，或连接服务器获取更新。"
                         Command {symbol:"source";title:"导入卡片 / 在线更新";width:parent.width;onClicked:{modal.close();reader.open()}}
                     }

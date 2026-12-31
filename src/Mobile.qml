@@ -211,6 +211,7 @@ Window {
         return true
     }
     function requestBack(){
+        if(shelfLoader.item){shelfLoader.item.back();return true}
         if(sheetLoader.item&&!zoom&&!editor.item&&!reader.visible&&!(poster&&poster.opened)){
             sheetLoader.item.dismiss()
             return true
@@ -218,10 +219,10 @@ Window {
         return back()
     }
     onClosing:function(e){
-        if(!editor.item&&reader.visible&&(!reader.accepted||reader.requiredPack))return
+        if(!shelfLoader.item&&!editor.item&&reader.visible&&(!reader.accepted||reader.requiredPack))return
         if(!demoMode&&requestBack())e.accepted=false
     }
-    Shortcut {sequence:"Back";enabled:!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.requestBack()}
+    Shortcut {sequence:"Back";enabled:!!shelfLoader.item||!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.requestBack()}
     Shortcut {sequence:"Escape";onActivated:root.requestBack()}
     function copy(s){if(s){catalog.copy(s);toast.show("已复制到剪贴板")}}
     function setSize(i){scaleIndex=i;catalog.remember("scale",i);top();flow.reflow()}
@@ -246,7 +247,11 @@ Window {
         Rectangle {x:parent.width*.5;width:parent.width*.25;height:3;color:"#00d5ff"}
         Rectangle {x:parent.width*.75;width:parent.width*.25;height:3;color:"#fc54f6"}
         Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;x:10;y:11;width:28;height:28}
-        Label {text:catalog.profile.title||"猫猫游戏库";width:105;font.bold:true;font.pixelSize:17;x:45;y:5;height:40}
+        Label {text:reader.localTitle||catalog.profile.title||"猫猫游戏库";width:101;font.bold:true;font.pixelSize:17;x:45;y:5;height:40}
+        Glyph {x:147;y:16;width:16;symbol:"down";ink:root.dim}
+        Basic.AbstractButton {x:5;y:3;width:160;height:44;text:"切换游戏库";onClicked:root.openShelf()
+            background:Rectangle {color:"transparent";border.color:parent.visualFocus?root.ink:"transparent"}
+        }
         Row {anchors.right:parent.right;y:5
             Command {visible:root.groups.length>0||root.showDrives;symbol:"source";hint:root.resourceTitle;title:root.width>440?(root.showDrives?"网盘":"群聊"):"";width:root.width>440?77:44;height:41;flat:true;onClicked:root.openSheet(2)}
             Command {symbol:"theme";hint:"切换主题";title:root.width>440?(catalog.dark?"浅色":"深色"):"";width:root.width>440?77:44;height:41;flat:true;onClicked:catalog.dark=!catalog.dark}
@@ -425,7 +430,7 @@ Window {
                 width:parent.width;height:116;color:root.sheet
                 Rectangle {width:parent.width;height:4;color:root.yellow}
                 Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;width:62;height:62;x:18;y:28}
-                Label {x:94;y:26;height:34;font.pixelSize:21;font.bold:true;width:parent.width-102;text:catalog.profile.title||"我的游戏库"}
+                Label {x:94;y:26;height:34;font.pixelSize:21;font.bold:true;width:parent.width-102;text:reader.localTitle||catalog.profile.title||"我的游戏库"}
                 Label {x:94;y:62;width:parent.width-96;color:root.dim;text:catalog.stats;font.pixelSize:13}
             }
             Row {width:parent.width;spacing:4
@@ -449,6 +454,7 @@ Window {
                 width:parent.width;spacing:personal.spacing
                 transform:PersonalEntry {id:toolsIn;sequence:3}
                 opacity:toolsIn.opacity
+                Command {symbol:"library";title:"我的书架";height:50;width:parent.width;onClicked:root.openShelf()}
                 Command {symbol:"source";title:"管理卡片包密码";height:50;width:parent.width;onClicked:packPanel.showFor(false)}
                 Command {symbol:"source";title:"导入卡片 / 在线更新";height:50;width:parent.width;onClicked:reader.open()}
                 Command {symbol:"settings";title:"浏览设置";height:50;width:parent.width;onClicked:root.openSheet(1)}
@@ -483,9 +489,15 @@ Window {
     }
     readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
     readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
+    Loader {id:shelfLoader;active:false;source:active?"Shelf.qml":"";anchors.fill:parent
+        onLoaded:{item.mobile=true;item.closed.connect(function(){Qt.callLater(function(){if(shelfLoader.item&&!shelfLoader.item.visible)shelfLoader.active=false})});item.present()}}
+    function openShelf(){if(!reader.busy&&reader.accepted)shelfLoader.active=true}
+    Connections {target:reader
+        function onGameRequested(gameId){const row=catalog.locate(gameId);if(row>=0)root.show(row)}
+    }
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml"}
     Connections {target:reader
-        function onImported(){poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}
+        function onImported(){if(picker.picking)picker.cancel();poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}
     }
     Loader {id:sheetLoader;active:root.panel>0;anchors.fill:parent;source:"MobileSheet.qml"}
     StatusTip {id:toast;clearance:root.panel?24:80;blocked:reader.visible||shareWindow.active||!!editor.item}

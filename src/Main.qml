@@ -29,6 +29,12 @@ Window {
     visible: true
     readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
     readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
+    Loader {id:shelfLoader;active:false;source:active?"Shelf.qml":"";anchors.fill:parent
+        onLoaded:{item.mobile=false;item.closed.connect(function(){Qt.callLater(function(){if(shelfLoader.item&&!shelfLoader.item.visible)shelfLoader.active=false})});item.present()}}
+    function openShelf(){if(!reader.busy&&reader.accepted)shelfLoader.active=true}
+    Connections {target:reader
+        function onGameRequested(gameId){const row=catalog.locate(gameId);if(row>=0)root.show(row)}
+    }
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml";focus:active}
     property bool returningHome:false
     component WindowButtons: Row {
@@ -50,11 +56,11 @@ Window {
         WindowButtons {id:importButtons;anchors.right:parent.right;anchors.rightMargin:8;y:9}
     }
     Connections {target:reader
-        function onImported(){poster.close();panels.close();root.tab=0;root.order=8;root.reset()}
+        function onImported(){if(picker.picking)picker.cancel();root.dismiss();poster.close();panels.close();root.tab=0;root.order=8;root.reset()}
     }
     Component.onCompleted:if(benchMode)console.log("root-ready")
     flags: Qt.Window | Qt.FramelessWindowHint
-    title: "猫猫游戏库  /  V5.0.0  /  原生浏览"
+    title: "猫猫游戏库  /  V5.1.0  /  原生浏览"
     readonly property color yellow: "#ffef01"
     readonly property color sheet: catalog.dark?"#24272a":"#f4f5f1"
     readonly property color ink: catalog.dark?"#f2f3ed":"#20241f"
@@ -264,17 +270,17 @@ Window {
     function maximize(){if(visibility===Window.Maximized)showNormal();else showMaximized()}
     PackPanel {id:packPanel;libraryReader:reader}
     function managePack(copy){packPanel.showFor(copy)}
-    Shortcut {sequence:"Escape"; onActivated: {if(packPanel.visible){packPanel.dismiss();return}if((!!poster && poster.opened))shareWindow.item?.dismiss();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)details.item.closeDetail();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
-    Shortcut {sequence:"Left";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(-1)}
-    Shortcut {sequence:"Right";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(1)}
-    Shortcut {sequence:"Ctrl+F";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:{query.forceActiveFocus();query.selectAll()}}
+    Shortcut {sequence:"Escape"; onActivated: {if(shelfLoader.item){shelfLoader.item.back();return}if(packPanel.visible){packPanel.dismiss();return}if((!!poster && poster.opened))shareWindow.item?.dismiss();else if(reader.visible)reader.cancel();else if(sorter.expanded)sorter.dismiss();else if(quick.active)quick.active=false;else if(panels.opened)panels.close();else if(zoom.visible)zoom.visible=false;else if(root.opened>=0)details.item.closeDetail();else if(picker.picking)picker.cancel();else {grid.forceActiveFocus()}}}
+    Shortcut {sequence:"Left";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(-1)}
+    Shortcut {sequence:"Right";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.opened>=0;onActivated:root.advance(1)}
+    Shortcut {sequence:"Ctrl+F";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:{query.forceActiveFocus();query.selectAll()}}
     function advance(delta){
         if(zoom.visible&&game.images&&game.images.length>1)slide=(slide+delta+game.images.length)%game.images.length
         else show(opened+delta)
     }
-    Shortcut {sequence:"F5";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:root.refreshLibrary()}
-    Shortcut {sequence:"PgDown";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.paged&&root.opened<0&&!panels.opened;onActivated:root.turnPage(catalog.page+1)}
-    Shortcut {sequence:"PgUp";enabled:!(!!poster && poster.opened)&&!reader.visible&&root.paged&&root.opened<0&&!panels.opened;onActivated:root.turnPage(catalog.page-1)}
+    Shortcut {sequence:"F5";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.opened<0&&!panels.opened;onActivated:root.refreshLibrary()}
+    Shortcut {sequence:"PgDown";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.paged&&root.opened<0&&!panels.opened;onActivated:root.turnPage(catalog.page+1)}
+    Shortcut {sequence:"PgUp";enabled:!shelfLoader.active&&!(!!poster && poster.opened)&&!reader.visible&&root.paged&&root.opened<0&&!panels.opened;onActivated:root.turnPage(catalog.page-1)}
     Timer {id:debounce;interval:105;onTriggered:{if(root.opened>=0)root.pendingSearch=true;else root.apply()}}
     Image {source:root.startupReady?"qrc:/terrain.svg":"";asynchronous:true;fillMode:Image.PreserveAspectCrop;anchors.fill:parent;opacity:catalog.dark?0.14:0.19}
     component Stripe: Row {
@@ -288,9 +294,19 @@ Window {
         MouseArea {anchors.fill:parent;onPressed:root.startSystemMove();onDoubleClicked:root.maximize()}
         Stripe {width:parent.width}
         Row {
-            x:20;anchors.verticalCenter:parent.verticalCenter;spacing:11
+            x:16;anchors.verticalCenter:parent.verticalCenter;spacing:9
             Image {source:catalog.profile.logo?"data:image/png;base64,"+catalog.profile.logo:"qrc:/app.png";fillMode:Image.PreserveAspectFit;width:38;height:38}
-            Label {text:catalog.profile.title||"猫猫游戏库";width:108;font.pixelSize:21;font.bold:true;height:38}
+            Label {text:reader.localTitle||catalog.profile.title||"猫猫游戏库";width:96;font.pixelSize:18;font.bold:true;height:38}
+        }
+        Basic.AbstractButton {
+            text:"我的书架";x:12;width:168;height:50;y:12;hoverEnabled:true;onClicked:root.openShelf()
+            background:Rectangle {color:parent.hovered?"#15858b83":"transparent";border.color:parent.visualFocus?root.ink:"transparent"}
+            HoverHandler {cursorShape:Qt.PointingHandCursor}
+            Basic.ToolTip.visible:hovered;Basic.ToolTip.text:"切换游戏库   Ctrl+L";Basic.ToolTip.delay:400
+            Glyph {x:150;y:17;symbol:"down";width:16;ink:root.dim}
+        }
+        Shortcut {sequence:"Ctrl+L";enabled:!shelfLoader.active&&!reader.busy&&reader.accepted&&!packPanel.visible&&!panels.opened&&root.opened<0&&!shareWindow.active
+            onActivated:root.openShelf()
         }
         Row {
             id:primaryTabs;x:root.width<1100?182:197;height:69;y:3

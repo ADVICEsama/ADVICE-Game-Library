@@ -33,7 +33,9 @@ Window {
         folder.cursorPosition=0
     }
     onClosing:e=>{e.accepted=!busy;if(!busy)setup.canceled()}
+    property bool recentList:false
     property var matches:[]
+    onMatchesChanged:if(!matches.length)recentList=false
     Connections {
         target:setup
         function onFailed(error){root.busy=false;root.issue=error}
@@ -47,7 +49,7 @@ Window {
     Row {x:28;y:21;spacing:12
         Image {width:32;height:32;source:"qrc:/app.png"}
         Label {text:Qt.application.displayName;height:32;font.bold:true;font.pixelSize:20}
-        Label {text:root.managing?"管理端   /   V5.0":(Qt.application.displayName==="猫猫游戏库"?"ADVICE's Game Library   /   V5.0":"V5.0   /   ALPHA");height:32;color:root.dim;font.pixelSize:12}
+        Label {text:root.managing?"管理端   /   V5.1":(Qt.application.displayName==="猫猫游戏库"?"ADVICE's Game Library   /   V5.1":"V5.1   /   ALPHA");height:32;color:root.dim;font.pixelSize:12}
     }
     Row {anchors.right:parent.right;anchors.rightMargin:12;y:17
         Command {symbol:"minimize";hint:"最小化";flat:true;onClicked:root.showMinimized()}
@@ -74,6 +76,7 @@ Window {
                 Command {symbol:"prev";title:"返回";height:28;onClicked:root.backHome()}
                 Rectangle {width:4;height:28;color:root.yellow}
                 Label {height:28;font.pixelSize:19;font.bold:true;text:"选择游戏库"}
+                Command {flat:true;symbol:"clock";title:"最近的源库";height:28;visible:setup.sources.length>0;onClicked:{root.pick(1);root.matches=setup.sources;root.recentList=true}}
             }
             Row {width:parent.width
                 Repeater {model:["新建游戏库","打开已有","复制旧库","体验示例"]
@@ -112,7 +115,7 @@ Window {
         opacity:matchesIn.progress
         visible:root.matches.length>0;anchors.fill:parent;anchors.topMargin:66;color:root.sheet
         MouseArea {anchors.fill:parent}
-        Label {x:26;y:14;font.bold:true;font.pixelSize:19;text:root.managing?"选择要编辑的源库":"选择要浏览的卡片包或游戏库"}
+        Label {x:26;y:14;font.bold:true;font.pixelSize:19;text:root.recentList?"最近的源库":root.managing?"选择要编辑的源库":"选择要浏览的卡片包或游戏库"}
         Action {anchors.right:parent.right;anchors.rightMargin:26;y:10;text:"取消";onClicked:root.matches=[]}
         ListView {
             x:26;y:66;width:parent.width-52;height:parent.height-90;clip:true;spacing:6
@@ -123,7 +126,10 @@ Window {
                 required property string modelData
                 width:ListView.view.width-14;height:48
                 Label {anchors.fill:parent;anchors.margins:10;text:modelData;elide:Text.ElideMiddle}
-                onClicked:{const i=index;root.busy=true;root.matches=[];setup.chooseDrop(i)}
+                onClicked:{
+                    if(root.recentList){folder.text=modelData;folder.cursorPosition=0;root.matches=[];return}
+                    const i=index;root.busy=true;root.matches=[];setup.chooseDrop(i)
+                }
             }
         }
     }

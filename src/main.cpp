@@ -94,6 +94,9 @@ public:
 #endif
 
 #include "Reader.h"
+#ifdef Q_OS_WIN
+#include "ShelfTests.h"
+#endif
 #include "PackFiles.h"
 
 // Read once per gesture so an OS preference change takes effect without a restart.
@@ -154,7 +157,17 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,
     QFont font=app.font();
     #endif
     font.setPixelSize(14);app.setFont(font);
-    Catalog catalog(test);
+    bool shelfProbe=false;
+#ifdef Q_OS_WIN
+    shelfProbe=bench&&args.contains("--qa-shelf");
+    std::unique_ptr<QTemporaryDir> shelfDir;
+    if(shelfProbe){
+        shelfDir=std::make_unique<QTemporaryDir>();
+        if(!shelfDir->isValid())return 220;
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,shelfDir->path());
+    }
+#endif
+    Catalog catalog(test&&!shelfProbe);
     bool standalone=false;
     #ifdef Q_OS_ANDROID
     const bool mobile=true;
@@ -288,7 +301,10 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,
     const bool editProbe=bench&&mobile&&args.contains("--qa-edit");
     std::unique_ptr<QTemporaryDir> editTestDir;
     if(editProbe)editTestDir=std::make_unique<QTemporaryDir>();
-    const auto editPath=editProbe?editTestDir->filePath("test.mmcards"):QString();
+    auto editPath=editProbe?editTestDir->filePath("test.mmcards"):QString();
+#ifdef Q_OS_WIN
+    if(shelfProbe)editPath=shelfDir->filePath("current.mmcards");
+#endif
     Reader reader(catalog,images,test,standalone||mobile,editPath,incoming);
     PackFiles packFiles;
     QQmlApplicationEngine engine;
@@ -344,6 +360,7 @@ int runUnifiedViewer(QGuiApplication &app,bool software,const QStringList &args,
     engine.load(mobile?QUrl("qrc:/Mobile.qml"):QUrl("qrc:/Main.qml"));
     if(bench)qInfo()<<"ui-loaded";
 #ifdef Q_OS_WIN
+    if(shelfProbe)return testShelf(app,reader,catalog,qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)),mobile,shelfDir->path());
     if(bench&&args.contains("--qa-notice")){
         auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
         if(!win||!catalog.shell||catalog.needsNotice())return 118;

@@ -60,24 +60,29 @@ Rectangle {
                             text:(selected?"☑  ":"□  ")+"使用独立的卡片口令";onClicked:{selected=!selected;localKey.clear()}}
                         ServerField {id:localKey;visible:separate.selected;maximumLength:128;echoMode:TextInput.Password;placeholderText:"卡片口令 · 仅用于本机解密"}
                         Label {width:parent.width;wrapMode:Text.Wrap;color:root.dim;lineHeight:1.3
-                            text:"仅连接可信服务器。访问密码会发送给该服务器，默认也用来解密卡片。本机记住地址，不保存密码。更新会替换本地库，请先导出要保留的修改。"}
+                            text:"仅连接可信服务器。访问密码会发送给该服务器，默认也用来解密卡片。本机记住地址，不保存密码。更新同一库前自动保留上一版。"}
                     }
                     Column {visible:!gate.online;width:parent.width;spacing:12
                         opacity:localIn.opacity
                         transform:Arrival {id:localIn;shown:!gate.online;distance:-5;durationMs:150}
-                    Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"已保存在本机，可离线浏览。":reader.file?reader.publicFile?"免密卡片包。导入将替换本地库，请先备份。":"加密包请填写口令，免密包可直接打开。导入将替换本地库，请先备份。":gate.desktop?"导入后可离线浏览。再次导入会替换本地库，请先备份。":"选择 .mmcards 文件，或在 QQ 下载后用猫猫游戏库打开。导入将替换本地库，请先导出要保留的修改。"}
+                    Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;lineHeight:1.3;text:reader.restoring?"正在打开本机游戏库…":reader.separate?"独立新库单独保存，不会替换已有游戏库。":"新库会加入书架。同一库再次导入会先备份，再更新。"}
                     Command {
                         visible:gate.desktop;width:parent.width;height:84;stacked:true;extent:24;symbol:"source"
                         title:packDrop.containsDrag?"松开以选择卡片包":reader.file?"拖入其他 .mmcards 文件，或点击重新选择":"拖入 .mmcards 文件，或点击选择卡片包"
                         selected:packDrop.containsDrag;enabled:!reader.busy;onClicked:reader.select()
                     }
-                    Row {spacing:8;visible:!gate.desktop||reader.saved
+                    Row {spacing:8;width:parent.width;visible:!gate.desktop||reader.saved
                         Command {visible:!gate.desktop;title:"选择卡片包";symbol:"source";enabled:!reader.busy;onClicked:reader.select()}
-                        Action {visible:reader.saved;text:"打开本地库";enabled:!reader.busy;onClicked:reader.useLast()}
+                        Command {visible:reader.saved;symbol:"library";title:"我的书架";enabled:!reader.busy;onClicked:root.openShelf()}
+                        Action {visible:reader.saved&&gate.desktop;text:"打开本地库";enabled:!reader.busy;onClicked:reader.useLast()}
                     }
+                    Action {visible:!gate.desktop&&reader.saved&&reader.requiredPack&&!reader.restoring
+                        width:parent.width;height:46;text:"打开上次使用的游戏库";enabled:!reader.busy;onClicked:reader.useLast()}
                     Command {visible:!gate.desktop&&reader.requiredPack&&!reader.saved&&!reader.file;enabled:!reader.busy
                         width:parent.width;height:46;symbol:"plus";title:"新建游戏库 · 添加第一部游戏";onClicked:root.startEdit("",false)}
                     Label {visible:!!reader.file;width:parent.width;elide:Text.ElideMiddle;text:reader.file;font.bold:true}
+                    Action {visible:!!reader.file&&reader.file!=="本地卡片包";width:parent.width;height:44;enabled:!reader.busy
+                        text:selected?"✓ 作为独立新库导入":"作为独立新库导入";selected:reader.separate;onClicked:reader.separate=!reader.separate}
                     Basic.TextField {id:password;objectName:"cardPassword";width:parent.width;height:46;visible:!!reader.file&&!reader.publicFile;enabled:!reader.busy
                         placeholderText:"输入卡片包口令";echoMode:TextInput.Password;maximumLength:128
                         color:root.ink;placeholderTextColor:root.dim;selectByMouse:true

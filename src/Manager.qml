@@ -580,7 +580,7 @@ Window {
         Row {x:18;y:12;spacing:10
             Image {source:catalog.settings.profile?.logo?"data:image/png;base64,"+catalog.settings.profile.logo:"qrc:/app.png";width:34;height:34;fillMode:Image.PreserveAspectFit}
             Label {text:catalog.settings.profile?.title||"猫猫游戏库";width:Math.min(implicitWidth,root.width<1100?118:245);font.bold:true;font.pixelSize:21;height:34}
-            Label {text:"管理端   /   V5.0.0";color:root.dim;height:34}
+            Label {text:"管理端   /   V5.1.0";color:root.dim;height:34}
         }
         Row {anchors.right:parent.right;anchors.rightMargin:8;y:5;spacing:4
             Command {

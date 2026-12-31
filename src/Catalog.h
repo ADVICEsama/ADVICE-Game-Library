@@ -49,6 +49,7 @@ class Catalog final : public QAbstractListModel {
     QStringList recents, history;
     QVariantMap drives,profile;
     QString recordPrefix="legacy/";
+    bool freshImport=false;
     QVariantList groups;
     QSet<int> selected;
     QList<int> groupOf,counts;
@@ -287,6 +288,9 @@ public:
         auto bytes=input.trimmed();
         if(bytes.endsWith(';'))bytes.chop(1);
         auto doc=QJsonDocument::fromJson(bytes.mid(bytes.indexOf('=')+1)).object();
+        return parseDocument(site,doc,demo);
+    }
+    bool parseDocument(const QString &site,const QJsonObject &doc,bool demo){
         auto records=doc["games"].toArray();
         if(!doc["games"].isArray())return false;
         if(site.startsWith("image://cards/")){
@@ -398,7 +402,14 @@ public:
             for(auto &s:keys)items<<QVariant(QVariantMap{{"label",s},{"key",ids[k].value(s)}});
             groups<<QVariant(QVariantMap{{"name",titles[k]},{"items",items}});
         }
-        apply();emit libraryChanged();return true;
+        apply();freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
+    }
+    Q_INVOKABLE int locate(const QString &id){
+        for(int i=0;i<matches.size();++i)if(games[matches[i]].id==id){
+            if(paged&&currentPage!=i/perPage)publish(i/perPage);
+            return paged?i%perPage:i;
+        }
+        return -1;
     }
     Q_INVOKABLE bool reload(){return !testing&&!siteDir.startsWith("image://")&&load(siteDir,false);}
     Q_INVOKABLE int amount(int key)const{return counts.value(key);}
@@ -431,6 +442,10 @@ public:
     Q_INVOKABLE void filter(int tab,QString text,bool p,bool a,QVariantList attrs,int sort,int coverFilter,bool usePages,bool useOnline){
         QSet<int> next;
         for(auto &v:attrs)if(v.toInt()>=0&&v.toInt()<groupOf.size())next.insert(v.toInt());
+        // The import already published the default page. QML also clears the
+        // old controls on import. Don't rebuild all delegates a second time.
+        if(std::exchange(freshImport,false)&&currentPage==0&&tab==section&&text==filterText&&pc==p&&android==a
+           &&coverFilter==cover&&paged==usePages&&online==(canOnline&&useOnline)&&next==selected&&sort==ordering)return;
         const bool onlyOrder=section!=2&&tab==section&&text==filterText&&pc==p&&android==a&&coverFilter==cover&&
             paged==usePages&&online==(canOnline&&useOnline)&&next==selected&&sort!=ordering;
         section=tab;filterText=text;pc=p;android=a;cover=coverFilter;ordering=sort;
