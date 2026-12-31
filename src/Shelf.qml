@@ -14,12 +14,17 @@ Basic.Popup {
     property string problem:""
     modal:true;focus:true;padding:0
     anchors.centerIn:parent
-    width:slim?parent.width:Math.min(740,parent.width-36)
+    width:slim?parent.width:Math.min(inspecting?910:740,parent.width-36)
     height:mode==="transfer"?Math.min(slim?550:460,parent.height-18):slim?parent.height:Math.min(650,parent.height-36)
     closePolicy:Basic.Popup.NoAutoClose
     background:Rectangle {color:root.sheet}
     Basic.Overlay.modal:Rectangle {color:"#97111215"}
     readonly property bool comparing:mode==="duplicates"
+    readonly property bool inspecting:mode==="pair"
+    function inspect(index){
+        if(reader.busy||reader.scanning)return
+        mode="pair";pairLoader.item.show(index,0)
+    }
     readonly property var report:reader.duplicateInfo||({})
     property bool byNumber:false
     function compareLibraries(number){
@@ -74,6 +79,7 @@ Basic.Popup {
     }
     function back(){
         if(reader.busy)return
+        if(inspecting){pairLoader.item.back();return}
         if(finished){close();return}
         if(comparing){mode="list";refresh();books.positionViewAtBeginning();return}
         if(mode==="restore"){mode="edit";return}
@@ -159,7 +165,7 @@ Basic.Popup {
             Rectangle {x:shelf.pad;y:parent.height*.5-height*.5;width:5;height:shelf.small?24:38;color:root.yellow;rotation:9}
             Column {x:shelf.pad+17;anchors.verticalCenter:parent.verticalCenter;spacing:3
                 Label {font.pixelSize:shelf.small?19:23;font.bold:true;color:"#f5f6ee"
-                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",duplicates:"跨库查重",sync:"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
+                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",duplicates:"跨库查重",pair:"作品对比",sync:"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
                 Label {visible:!shelf.small;text:"L I B R A R Y   /   0 5 . 1";font.pixelSize:10;color:"#b7c0c1";font.bold:true}
             }
             Image {visible:!shelf.small&&shelf.width>345;anchors.right:exit.left;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter
@@ -226,7 +232,7 @@ Basic.Popup {
                     Rectangle {visible:!!tile.row.group;x:1;y:1;width:3;height:parent.height-2;color:tile.row.group%2?root.yellow:"#00cde9"}
                     Rectangle {visible:!!tile.row.active&&!tile.hit;x:1;y:1;width:4;height:parent.height-2;color:root.yellow}
                     Basic.AbstractButton {
-                        id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit||shelf.transferring?0:50
+                        id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.row.group?68:tile.hit||shelf.transferring?0:50
                         text:tile.hit?tile.row.game:tile.row.title
                         onClicked:shelf.choose(tile.row)
                         HoverHandler {cursorShape:Qt.PointingHandCursor}
@@ -256,7 +262,7 @@ Basic.Popup {
                     }
                     Column {
                         x:photo.x+photo.width+(shelf.slim?10:17);anchors.verticalCenter:parent.verticalCenter
-                        width:tile.width-x-(tile.hit?30:46);spacing:5
+                        width:tile.width-x-(tile.row.group?70:tile.hit?30:46);spacing:5
                         Row {spacing:5;width:parent.width
                             Rectangle {id:badge;visible:!tile.hit&&(tile.row.active||tile.row.pin)
                                 color:tile.row.active?root.yellow:root.ink;width:36;height:21
@@ -269,16 +275,23 @@ Basic.Popup {
                     }
                     Command {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;visible:!tile.hit&&!shelf.transferring
                         symbol:"more";hint:"管理 "+tile.row.title;width:48;height:48;flat:true;onClicked:shelf.modify(tile.row)}
-                    Glyph {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:tile.hit||shelf.transferring;symbol:"chevronR";ink:root.dim;width:16}
+                    Action {anchors.right:parent.right;anchors.rightMargin:7;anchors.verticalCenter:parent.verticalCenter
+                        visible:!!tile.row.group;objectName:"inspect_"+tile.row.matchIndex;width:56;height:46;text:"对比"
+                        onClicked:shelf.inspect(tile.row.matchIndex)}
+                    Glyph {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:!tile.row.group&&(tile.hit||shelf.transferring);symbol:"chevronR";ink:root.dim;width:16}
                 }
                 Label {anchors.centerIn:parent;width:parent.width-12;wrapMode:Text.Wrap;color:root.dim;horizontalAlignment:Text.AlignHCenter
                     visible:books.count===0&&!reader.scanning&&!delay.running
                     text:shelf.comparing?(shelf.report.scanned<2?"至少需要两个已打开、未收起的游戏库。":"没有找到跨库重复项。") :shelf.transferring?"没有可用的目标库。请先在书架导入或打开另一个库。":search.text?"没有匹配结果，试试其他名称或编号。":shelf.hiddenList?"没有收起的游戏库。":"书架还是空的，导入一个 .mmcards 开始吧。"}
             }
         }
+        Loader {id:pairLoader;anchors.top:banner.bottom;anchors.bottom:parent.bottom;width:parent.width
+            active:shelf.inspecting;source:active?"MatchPane.qml":""
+            onLoaded:item.leave.connect(function(){reader.releasePair();shelf.mode="duplicates"})
+        }
         Flickable {
             id:details;anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x
-            visible:shelf.mode!=="list"&&!shelf.comparing;enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
+            visible:shelf.mode!=="list"&&!shelf.comparing&&!shelf.inspecting;enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
             Basic.ScrollBar.vertical:Basic.ScrollBar {}
             onVisibleChanged:contentY=0
             Column {id:form;width:parent.width-8;y:16;spacing:10
@@ -384,7 +397,7 @@ Basic.Popup {
             }
         }
         Item {
-            id:footer;width:parent.width;height:shelf.small?60:80;anchors.bottom:parent.bottom
+            id:footer;visible:!shelf.inspecting;width:parent.width;height:shelf.small?60:80;anchors.bottom:parent.bottom
             Rectangle {width:parent.width;height:1;color:root.line}
             Row {visible:shelf.comparing;anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-2*x;spacing:6
                 Command {height:48;width:84;symbol:"prev";title:"返回";onClicked:shelf.back()}

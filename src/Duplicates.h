@@ -6,6 +6,7 @@
 struct Duplicates {
     struct Hit { QString slot,library,id,title,number; int group=0; };
     QVector<Hit> results;
+    QHash<QString,QString> stamps;
     int groups=0,scanned=0,skipped=0;
     static constexpr int pageSize=60;
     static QString key(QString text){
@@ -26,6 +27,7 @@ struct Duplicates {
             if(library.isEmpty())library=QJsonDocument::fromJson(Shelf::readIndex(file+".mini")).object()["title"].toString("本地游戏库");
             ++scanned;
             const auto slot=store.slot(file);
+            stamps.insert(slot,stamp);
             const auto rows=index.array();
             for(const auto &v:rows){
                 if(thread->isInterruptionRequested())return;
@@ -49,7 +51,7 @@ struct Duplicates {
         rows.clear();
         for(int i=index*pageSize;i<qMin(count,(index+1)*pageSize);++i){
             const auto &h=results.at(i);
-            rows.append(QVariantMap{{"slot",h.slot},{"title",h.library},{"gameId",h.id},{"game",h.title},{"number",h.number},{"group",h.group}});
+            rows.append(QVariantMap{{"slot",h.slot},{"title",h.library},{"gameId",h.id},{"game",h.title},{"number",h.number},{"group",h.group},{"matchIndex",i}});
         }
         return {{"total",count},{"scanned",scanned},{"skipped",skipped},{"groups",groups},{"pages",pages},{"page",index}};
     }

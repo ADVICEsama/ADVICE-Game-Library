@@ -42,6 +42,14 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
     catalog.setDark(phone);
     try{
         auto a=pack("海港收藏馆","海港来信",2200),b=pack("云间图书馆","云端旅途",36);
+        auto firstEdition=[](QJsonObject &doc,QString summary,QString tag){
+            auto records=doc["games"].toArray();
+            auto row=records.first().toObject();
+            row["summary"]=summary;row["genres"]=QJsonArray{"冒险",tag};row["rating"]=tag=="解谜"?8.5:9;
+            records.replace(0,row);doc["games"]=records;
+        };
+        firstEdition(a,"沿着海岸线，寻找一封未寄出的信。","解谜");
+        firstEdition(b,"乘上云间列车，前往旧日图书馆。","剧情");
         if(!importSample(a)||catalog.librarySize()!=2200)return 222;
         auto first=catalog.locate("G0");
         if(first<0)return 223;
@@ -82,6 +90,13 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(rows().size()!=10||rows().first().toMap()["group"].toInt()!=31)return 274;
         if(!QMetaObject::invokeMethod(popup,"compareLibraries",Q_ARG(QVariant,QVariant(true)))||!pump()
            ||reader.property("duplicateInfo").toMap()["groups"].toInt()!=36||rows().first().toMap()["number"]!="42")return 275;
+        QElapsedTimer pairTimer;pairTimer.start();
+        if(!QMetaObject::invokeMethod(popup,"inspect",Q_ARG(QVariant,QVariant(0)))||!pump())return 281;
+        qInfo()<<"shelf-compare-ms"<<pairTimer.elapsed();
+        auto view=win->findChild<QObject*>("matchPane");
+        if(!view||view->property("pair").toMap()["fields"].toList().size()<6
+           ||!pump(160)||!win->grabWindow().save(prefix+"-pair.png"))return 282;
+        if(!QMetaObject::invokeMethod(popup,"back")||!pump()||popup->property("mode")!="duplicates")return 283;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||rows().size()!=2)return 276;
         QSettings(shelf.home+".ini",QSettings::IniFormat).setValue("consented",false);
         reader.scanDuplicates(false);

@@ -5,7 +5,7 @@
 #include "MobileCards.h"
 #include "Transfer.h"
 #include "Delta.h"
-#include "Duplicates.h"
+#include "Match.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -55,6 +55,7 @@ class Reader final: public QObject{
     int revision=0,duplicateMode=0;
     QVariantMap duplicateInfo;
     std::shared_ptr<Duplicates> duplicates;
+    std::shared_ptr<Match> match;
     // Only the worker waits. It owns the verified snapshot and holds no
     // file lock while the user reviews it. Shutdown interrupts the wait.
     struct Decision { QSemaphore answered; bool accepted=false; };
@@ -397,6 +398,26 @@ private:
         scanner->start(QThread::LowPriority);
     }
 public:
+    Q_INVOKABLE void comparePair(int index,int other){
+        if(!duplicates||busy||scanning||testing||editing||!accepted)return;
+        auto job=std::make_shared<Match>();
+        busy=true;match.reset();emit changed();
+        worker=QThread::create([job,index,other,store=shelf,list=duplicates]{
+            try{job->compare(store,*list,index,other);}
+            catch(const QString &reason){job->error=reason;}
+            catch(...){job->error="读取失败，请重新打开游戏库后再试。";}
+        });
+        connect(worker,&QThread::finished,this,[this,job,ticket=revision]{
+            worker->deleteLater();worker=nullptr;busy=false;
+            if(ticket==revision){
+                if(job->error.isEmpty())match=job;
+                emit pairReady(job->view,job->error);
+            }
+            emit changed();
+        });
+        worker->start(QThread::LowPriority);
+    }
+    Q_INVOKABLE void releasePair(){match.reset();}
     Q_INVOKABLE void duplicatePage(int index){
         if(!duplicates||scanning)return;
         duplicateInfo=duplicates->page(index,libraries);
@@ -406,7 +427,7 @@ public:
     Q_INVOKABLE void scan(QString query,bool hidden){requestScan(query,hidden,0);}
     void requestScan(QString query,bool hidden,int mode){
         if(mode||duplicateMode)libraries.clear();
-        duplicates.reset();duplicateInfo.clear();duplicateMode=mode;
+        match.reset();duplicates.reset();duplicateInfo.clear();duplicateMode=mode;
         if(testing)return;
         shelfQuery=query.trimmed().left(90);archived=hidden;++revision;
         scanning=true;shelfError.clear();emit shelfChanged();
@@ -414,7 +435,7 @@ public:
         startScan();
     }
     Q_INVOKABLE void closeShelf(){
-        ++revision;scanning=false;duplicateMode=0;duplicates.reset();duplicateInfo.clear();
+        ++revision;scanning=false;duplicateMode=0;match.reset();duplicates.reset();duplicateInfo.clear();
         if(scanner)scanner->requestInterruption();
         libraries.clear();shelfQuery.clear();emit shelfChanged();
     }
@@ -690,6 +711,7 @@ private:
 signals:
     void changed();
     void imported();
+    void pairReady(QVariantMap result,QString error);
     void previewChanged();
     void shelfChanged();
     void libraryProgress(QString slot,QString text,bool updated);
