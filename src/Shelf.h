@@ -83,29 +83,41 @@ struct Shelf {
     static void writeIndex(const QString &file,const QJsonDocument &json){
         mobile::write(file,{{"data/games.js",json.toJson(QJsonDocument::Compact)}},{});
     }
-    static QString thumbnail(const QJsonObject &doc,const cards::Index &files){
-        QByteArray bytes=QByteArray::fromBase64(doc["profile"].toObject()["logo"].toString().left(700000).toLatin1());
-        if(bytes.isEmpty()){
-            for(auto record:doc["games"].toArray()){
-                auto ref=record.toObject()["cover"].toObject()["thumb"].toString();
-                if(!ref.startsWith("media/thumb/"))continue;
-                bytes=files.value(ref);if(!bytes.isEmpty())break;
-            }
-        }
+    static QString preview(const QByteArray &bytes){
         if(bytes.isEmpty())return {};
-        QBuffer stream(&bytes);stream.open(QIODevice::ReadOnly);QImageReader r(&stream);
+        QBuffer stream;stream.setData(bytes);stream.open(QIODevice::ReadOnly);
+        QImageReader r(&stream);r.setAutoTransform(true);
         const auto size=r.size();
         if(size.isEmpty()||qint64(size.width())*size.height()>16000000)return {};
-        r.setScaledSize(size.scaled(180,120,Qt::KeepAspectRatio));
+        const auto fitted=size.scaled(288,166,Qt::KeepAspectRatio);
+        if(fitted.width()<size.width())r.setScaledSize(fitted);
+        const auto image=r.read();
+        if(image.isNull())return {};
         QBuffer output;output.open(QIODevice::WriteOnly);
-        if(!r.read().save(&output,"PNG"))return {};
-        return "data:image/png;base64,"+QString::fromLatin1(output.data().toBase64());
+        const bool alpha=image.hasAlphaChannel();
+        if(!image.save(&output,alpha?"PNG":"JPG",alpha?-1:84))return {};
+        return (alpha?"data:image/png;base64,":"data:image/jpeg;base64,")+QString::fromLatin1(output.data().toBase64());
+    }
+    static QString thumbnail(const QJsonObject &doc,const cards::Index &files){
+        auto logo=preview(QByteArray::fromBase64(doc["profile"].toObject()["logo"].toString().left(700000).toLatin1()));
+        if(!logo.isEmpty())return logo;
+        int attempts=0;
+        for(auto record:doc["games"].toArray()){
+            auto cover=record.toObject()["cover"].toObject();
+            auto ref=cover["thumb"].toString();
+            if(!files.contains(ref))ref=cover["full"].toString();
+            if(!ref.startsWith("media/")||!files.contains(ref))continue;
+            auto image=preview(files.value(ref));
+            if(!image.isEmpty())return image;
+            if(++attempts>=3)break;
+        }
+        return {};
     }
     static void index(const QString &file,const QJsonObject &doc,const cards::Index &files,bool updated){
         QSettings meta(file+".ini",QSettings::IniFormat);
         meta.setValue("library",identity(doc));
         const auto stamp=cardserver::stamp(file);
-        if(!updated&&meta.value("indexStamp").toString()==stamp&&QFileInfo(file+".mini").isFile()
+        if(!updated&&meta.value("artVersion").toInt()==2&&meta.value("indexStamp").toString()==stamp&&QFileInfo(file+".mini").isFile()
            &&QFileInfo(file+".find").isFile())return;
         meta.remove("indexStamp");
         auto p=doc["profile"].toObject();
@@ -125,7 +137,7 @@ struct Shelf {
         try{
             writeIndex(file+".mini",QJsonDocument(summary));
             writeIndex(file+".find",QJsonDocument(rows));
-            meta.setValue("indexStamp",stamp);
+            meta.setValue("artVersion",2);meta.setValue("indexStamp",stamp);
         }catch(...){ /* Derived data is optional. Rebuild on the next open. */ }
     }
     static bool matches(const QStringList &terms,const QJsonArray &row){

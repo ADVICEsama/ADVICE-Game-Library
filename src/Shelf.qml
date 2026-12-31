@@ -138,17 +138,31 @@ Basic.Popup {
                         HoverHandler {cursorShape:Qt.PointingHandCursor}
                     }
                     Rectangle {
-                        id:photo;x:12;anchors.verticalCenter:parent.verticalCenter
-                        width:tile.hit||shelf.slim?54:112;height:tile.hit?46:shelf.slim?64:78
-                        color:catalog.dark?"#1b2020":"#d7dcd5"
-                        Image {anchors.fill:parent;visible:!tile.hit&&!!tile.row.image;source:visible?tile.row.image:"";fillMode:Image.PreserveAspectCrop;clip:true;asynchronous:true;cache:false}
-                        Glyph {visible:!tile.row.image&&!tile.hit;anchors.centerIn:parent;symbol:"packBox";ink:root.dim;width:28}
+                        id:photo;x:shelf.slim?10:14;anchors.verticalCenter:parent.verticalCenter
+                        width:tile.hit?54:shelf.slim?Math.min(104,Math.round(tile.width*.29)):144
+                        height:tile.hit?46:shelf.slim?66:82
+                        readonly property int tone:((tile.row.title||"M").charCodeAt(0)+Math.max(0,tile.row.count||0))%4
+                        readonly property color accent:["#ffe915","#74e6ed","#ff99ed","#a3c6ff"][tone]
+                        color:tile.hit?(catalog.dark?"#1b2020":"#d7dcd5"):catalog.dark?"#171c1e":"#dce1db"
+                        clip:true
+                        Image {anchors.fill:parent;source:"qrc:/terrain.svg";visible:!tile.hit&&!root.lite;sourceSize.width:196;opacity:.36;asynchronous:true;fillMode:Image.PreserveAspectCrop}
+                        Image {id:art;anchors.fill:parent;visible:!tile.hit&&!!tile.row.image;source:visible?tile.row.image:""
+                            fillMode:Image.PreserveAspectFit;sourceSize:Qt.size(288,166);asynchronous:true;cache:false}
+                        Rectangle {
+                            visible:!tile.hit&&(!tile.row.image||art.status===Image.Error)
+                            anchors.fill:parent;color:"#212928"
+                            Rectangle {width:parent.width*.57;height:parent.height*1.6;rotation:24;x:parent.width*.67;y:-height*.2;color:photo.accent}
+                            Rectangle {height:parent.height-18;x:7;y:9;width:2;color:photo.accent}
+                            Label {x:14;y:5;width:parent.width*.58;height:parent.height-12;color:"#f7f8ef";text:(tile.row.title||"M").slice(0,1).toUpperCase()
+                                font.bold:true;font.pixelSize:shelf.slim?28:40;horizontalAlignment:Text.AlignHCenter}
+                            Rectangle {x:parent.width*.74;y:parent.height-12;height:2;width:parent.width*.19;color:"#202927"}
+                        }
                         Label {visible:tile.hit;text:"#"+(tile.row.number||"—");width:parent.width-4;anchors.centerIn:parent;
                             font.bold:true;fontSizeMode:Text.HorizontalFit;minimumPixelSize:10;horizontalAlignment:Text.AlignHCenter}
                     }
                     Column {
                         x:photo.x+photo.width+(shelf.slim?10:17);anchors.verticalCenter:parent.verticalCenter
-                        width:tile.width-x-(tile.hit?36:50);spacing:5
+                        width:tile.width-x-(tile.hit?30:46);spacing:5
                         Row {spacing:5;width:parent.width
                             Rectangle {id:badge;visible:!tile.hit&&(tile.row.active||tile.row.pin)
                                 color:tile.row.active?root.yellow:root.ink;width:36;height:21
@@ -156,7 +170,7 @@ Basic.Popup {
                             Label {text:tile.hit?tile.row.game:tile.row.title;width:parent.width-(badge.visible?41:0);font.bold:true;font.pixelSize:shelf.slim?16:18;height:22}
                         }
                         Label {width:parent.width;color:root.dim;font.pixelSize:13
-                            text:tile.hit?tile.row.title:(tile.row.count<0?"待打开":tile.row.count+" 部")+"   /   "+tile.row.date+(tile.row.keeper?"   ·   "+tile.row.keeper:"")}
+                            text:tile.hit?tile.row.title:(tile.row.count<0?"待打开":tile.row.count+" 部")+"  /  "+(shelf.slim&&tile.row.keeper?tile.row.keeper:tile.row.date+(!shelf.slim&&tile.row.keeper?"   ·   "+tile.row.keeper:""))}
                         Label {width:parent.width;font.pixelSize:13;color:root.dim;visible:!tile.hit&&!!text;text:tile.row.about||""}
                     }
                     Command {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;visible:!tile.hit
