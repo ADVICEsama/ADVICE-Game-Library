@@ -62,6 +62,19 @@ if($Artifacts){
     [void][IO.Directory]::CreateDirectory($Artifacts)
     Copy-Item -LiteralPath $pack -Destination "$Artifacts/Demo.mmcards" -ErrorAction Stop
 }
+$beforeHash=(Get-FileHash -LiteralPath $pack).Hash
+Copy-Item -LiteralPath $pack -Destination "$workspace/alias.mmpack"
+foreach($ext in 'mmcards','mmpack'){
+    $inputPack=if($ext -eq 'mmcards'){$pack}else{"$workspace/alias.mmpack"}
+    $target="$workspace/edit/$ext"
+    Invoke-ViewerTest $manager @('--qa-home-drop',$inputPack,'--qa-right',$target,'--qa-pack-source')
+    $editable=Get-Content "$target/data/games.json" -Raw | ConvertFrom-Json
+    $original=Get-Content "$workspace/libs/Demo/data/games.json" -Raw | ConvertFrom-Json
+    if(!$editable.games.Count -or ($editable.games.id -join ',') -ne ($original.games.id -join ',') -or
+        (Get-FileHash -LiteralPath $inputPack).Hash -ne $beforeHash){throw 'Public package import mismatch'}
+}
+Invoke-ViewerTest $manager @('--qa-export','--cards','--destination',"$workspace/reexport",'--library',"$workspace/edit/mmcards")
+if(!(Test-Path "$workspace/reexport/*.mmcards")){throw 'Re-export of imported source failed'}
 # A second, private fixture is never copied to the release folder.
 $other="$workspace/libs/Copy"
 [void][IO.Directory]::CreateDirectory("$other/site/assets")

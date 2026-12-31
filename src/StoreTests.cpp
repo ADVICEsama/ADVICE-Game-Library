@@ -1,4 +1,5 @@
 #include "Store.h"
+#include "PackSource.h"
 #include <QGuiApplication>
 using namespace native;
 static void translationChecks(){
@@ -99,6 +100,26 @@ static void runChecks(){
         auto envelope=Shelf::document(diff);
         require(envelope["base"]==delta::sha(original)&&envelope["changed"].toArray().isEmpty()
                 &&envelope["target"]==delta::sha(read(output+"/"+pair[0].toString())),"delta and full pair");
+        Obj restored,prefs;
+        const auto tmp=root+"/rebuilt";
+        try{restorePack(file,"incorrect",tmp,restored,prefs);throw 2;}catch(const QString&){}
+        try{restorePack(output+"/"+pair[1].toString(),"demo-500",tmp,restored,prefs);throw 2;}catch(const QString&){}
+        restorePack(file,"demo-500",tmp,restored,prefs);
+        require(restored["libraryId"]==library["libraryId"]&&!compact(restored).contains("canary")
+                &&!prefs.contains("ai")&&restored["games"][0]["publicReview"]=="public review"
+                &&restored["games"][0]["summary"]=="第一段\n\n第二段","editable public data");
+        auto doc=Shelf::document(cards::unpack(original,"demo-500"));
+        auto game=doc["games"][0].toObject();
+        game["id"]="M-transfer";
+        game["cover"]=Obj{{"full","media/full/photo.jpg"}};
+        doc["games"]=Arr{game};
+        QImage image(80,40,QImage::Format_RGB32);image.fill(Qt::yellow);
+        QByteArray jpg;QBuffer buffer(&jpg);buffer.open(QIODevice::WriteOnly);
+        require(image.save(&buffer,"JPG"),"test photo");
+        mobile::write(output+"/photo.mmpack",{{"data/games.js",mobile::payload(doc)},{"media/full/photo.jpg",jpg}},{},true);
+        restorePack(output+"/photo.mmpack",{},tmp,restored,prefs);
+        const auto full=restored["games"][0]["cover"]["full"].toString();
+        require(full.startsWith("media/full/")&&full.endsWith(".webp")&&QImage(tmp+"/site/"+full).size()==image.size(),"converted cover");
         options["publicPackage"]=true;options.remove("packPassword");
         const auto second=store.perform("export",options)["alternate"].toString();
         require(!second.isEmpty()&&read(file)==original,"save as must not overwrite");

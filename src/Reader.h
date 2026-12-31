@@ -343,8 +343,8 @@ public:
         if(!url.isLocalFile()||!url.host().isEmpty())
             return reject("请先下载卡片包，再从本机文件夹拖入。");
         const QFileInfo info(url.toLocalFile());
-        if(info.suffix().compare("mmcards",Qt::CaseInsensitive)!=0)
-            return reject("请选择扩展名为 .mmcards 的游戏卡片包。");
+        if(info.suffix().compare("mmcards",Qt::CaseInsensitive)!=0&&info.suffix().compare("mmpack",Qt::CaseInsensitive)!=0)
+            return reject("请选择 .mmcards 或 .mmpack 游戏卡片包。");
         if(!info.isFile()||!info.isReadable())
             return reject("无法读取该文件，请确认下载完成后重试。");
         // As with the file picker, selecting a file does not unlock or replace the local library.

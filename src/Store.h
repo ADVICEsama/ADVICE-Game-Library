@@ -120,7 +120,10 @@ class Store {
     void cover(Obj &g,const Obj &body,QMap<QString,QByteArray> &files){
         if(body.isEmpty())return;
         QString id=g["id"].toString();
-        require(QRegularExpression("^G[0-9]+$").match(id).hasMatch(),"无效封面 ID");
+        // Imported mobile and transferred records can have nonnumeric IDs.
+        // Keep their identities for updates, but never use them as file paths.
+        if(!QRegularExpression("\\AG[0-9]{1,12}\\z").match(id).hasMatch())
+            id="M-"+QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(),QCryptographicHash::Sha256).toHex());
         auto decode=[&](QString key){
             auto bytes=QByteArray::fromBase64(body[key].toString().section(',',1).toLatin1());
             require(bytes.startsWith("RIFF")&&bytes.mid(8,4)=="WEBP","封面压缩失败，请重新选图");return bytes;

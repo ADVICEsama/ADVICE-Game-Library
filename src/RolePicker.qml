@@ -75,7 +75,7 @@ FocusScope {
     Label {
         anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:18
         width:parent.width-54;horizontalAlignment:Text.AlignHCenter
-        text:root.issue||(root.busy?"正在查找游戏库…":incoming.containsDrag?(incoming.leftSide?"松开以导入卡片包或预览文件夹":"松开以打开管理端源库"):"左侧拖入 .mmcards 或文件夹，右侧拖入源库文件夹    ·    个人非商业使用免费，禁止倒卖")
+        text:root.issue||(root.busy?"正在查找游戏库…":incoming.containsDrag?(incoming.leftSide?"松开以导入卡片包或预览文件夹":"松开以编辑卡片包或打开源库"):"卡片包拖到左侧浏览，右侧编辑。也可拖入库文件夹    ·    个人非商业使用免费，禁止倒卖")
         color:root.issue?"#ad3628":root.dim;font.pixelSize:13
     }
     DropArea {

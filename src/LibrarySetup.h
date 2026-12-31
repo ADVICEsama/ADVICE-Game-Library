@@ -1,6 +1,7 @@
 #pragma once
 #ifndef Q_MOC_RUN
 #include "Store.h"
+#include "PackSource.h"
 #include <QtConcurrent>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -18,13 +19,16 @@ class LibrarySetup final : public QObject {
 public:
     QString selected,incoming,previewSite;
     bool viewing=false;
+    static bool isPack(const QFileInfo &f){
+        return f.suffix().compare("mmcards",Qt::CaseInsensitive)==0||f.suffix().compare("mmpack",Qt::CaseInsensitive)==0;
+    }
     Q_INVOKABLE bool enterViewer(const QList<QUrl> &urls){
         if(working||viewing)return false;
         if(!urls.isEmpty()){
             const auto url=urls.first();
             const QFileInfo path(url.toLocalFile());
             if(urls.size()!=1||!url.isLocalFile()||!url.host().isEmpty()
-               ||path.suffix().compare("mmcards",Qt::CaseInsensitive)||!path.isFile()||!path.isReadable()){
+               ||!isPack(path)||!path.isFile()||!path.isReadable()){
                 emit failed("请拖入一个可读取的本地 .mmcards 文件");return false;
             }
             incoming=path.absoluteFilePath();
@@ -36,7 +40,7 @@ public:
     static QStringList targets(QString path,bool viewer){
         const QFileInfo file(path);
         if(file.isFile()){
-            if(viewer&&!file.suffix().compare("mmcards",Qt::CaseInsensitive))return {file.absoluteFilePath()};
+            if(isPack(file))return {file.absoluteFilePath()};
             if(file.fileName()!="games.json"&&file.fileName()!="games.js")return {};
             path=file.absolutePath();
         }
@@ -56,7 +60,7 @@ public:
                 }else if(QFileInfo(here.filePath("data/games.js")).isFile()){
                     hits<<dir;
                 }else{
-                    const auto packs=here.entryList({"*.mmcards"},QDir::Files|QDir::Readable|QDir::NoSymLinks);
+                    const auto packs=here.entryList({"*.mmcards","*.mmpack"},QDir::Files|QDir::Readable|QDir::NoSymLinks);
                     for(const auto &name:packs)hits<<here.filePath(name);
                 }
             }
@@ -81,7 +85,16 @@ public:
         if(working||index<0||index>=candidates.size())return;
         const auto path=candidates.at(index);
         candidates.clear();
-        if(!dropViewer){start(1,path,{},{});return;}
+        if(!dropViewer){
+            if(QFileInfo(path).isFile()&&isPack(QFileInfo(path))){
+                QFile input(path);
+                if(!input.open(QIODevice::ReadOnly)){emit failed("无法读取卡片包。");return;}
+                const auto header=input.read(8);
+                if(header!="MMPUBLIC"&&header!="MMCARDS1"){emit failed("请选择本软件导出的完整卡片包。");return;}
+                emit editPack(path,header=="MMCARDS1");return;
+            }
+            start(1,path,{},{});return;
+        }
         if(QFileInfo(path).isDir()){previewSite=path;enterViewer({});}
         else enterViewer({QUrl::fromLocalFile(path)});
     }
@@ -104,8 +117,6 @@ public:
         watcher->setFuture(QtConcurrent::run([url,viewer]()->QStringList{
             const QFileInfo item(url.toLocalFile());
             if(!item.exists()||!item.isReadable())return {{},"无法读取，请检查文件路径和权限"};
-            if(!viewer&&item.isFile()&&!item.suffix().compare("mmcards",Qt::CaseInsensitive))
-                return {{},".mmcards 是发布包。编辑请打开对应的源库文件夹，浏览请拖到左侧。"};
             try{
                 auto matches=targets(item.absoluteFilePath(),viewer);
                 if(!matches.isEmpty())return matches;
@@ -158,12 +169,12 @@ public:
         native::require(data["games"].isArray()&&!db["sources"].toObject().isEmpty(),"资料格式不正确");
     }
     // Publish the new directory only after all required files are ready.
-    static QString prepare(int mode,QString path,QString title,QString source={}){
+    static QString prepare(int mode,QString path,QString title,QString source={},QString password={}){
         using namespace native;
         path=QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed()));
         require(QDir::isAbsolutePath(path),"请选择完整的游戏库路径");
         if(mode==1){validate(path);return path;}
-        require(mode==0||mode==2||mode==3,"操作无效");
+        require(mode==0||mode==2||mode==3||mode==4,"操作无效");
         title=title.simplified();
         require(!title.isEmpty()&&title.size()<=32&&!title.endsWith('.')&&!title.contains(QRegularExpression("[\\\\/:*?\"<>|]")),"请输入合法的库名，最多 32 个字");
         const auto target=path+"/"+title;
@@ -204,6 +215,10 @@ public:
         db["libraryId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
         db["facets"]=facets(db["games"].toArray());db["updatedAt"]=now();
         Obj settings{{"profile",Obj{{"title",title}}}};
+        if(mode==4){
+            restorePack(source,password,tmp,db,settings);
+            db["facets"]=facets(db["games"].toArray());
+        }
         write(tmp+"/data/games.json",compact(db));
         write(tmp+"/data/settings.json",compact(settings));
         auto viewer=publicData(db,settings);viewer["localPreview"]=true;
@@ -223,7 +238,7 @@ public:
         return target;
     }
 #endif
-    Q_INVOKABLE void start(int mode,QString path,QString title,QString source){
+    Q_INVOKABLE void start(int mode,QString path,QString title,QString source,QString password={}){
         if(working)return;
         working=true;
         auto watcher=new QFutureWatcher<QStringList>(this);
@@ -239,11 +254,12 @@ public:
             emit ready();
         });
         watcher->setFuture(QtConcurrent::run([=]()->QStringList{
-            try{return {prepare(mode,path,title,source)};}catch(const QString &e){return {QString(),e};}
+            try{return {prepare(mode,path,title,source,password)};}catch(const QString &e){return {QString(),e};}
             catch(...){return {QString(),"无法打开游戏库，请检查路径或磁盘空间"};}
         }));
     }
 signals:
+    void editPack(QString path,bool locked);
     void choices(QStringList paths);
     void ready();
     void failed(QString error);

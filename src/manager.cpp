@@ -124,6 +124,22 @@ static int runWorkspace(QGuiApplication &app,bool software,const QStringList &fl
         }
         if(flags.contains("--manager"))QMetaObject::invokeMethod(page,"openManager");
         if(homeTest){
+            if(flags.contains("--qa-pack-source")){
+                QObject::connect(&setup,&LibrarySetup::editPack,&setup,[&,page](QString,bool locked){
+                    QTimer::singleShot(250,&setup,[&,page,locked]{
+                        const QFileInfo target(flags.value(flags.indexOf("--qa-right")+1));
+                        auto name=page->findChild<QObject*>("sourceName");
+                        auto folder=page->findChild<QObject*>("sourceFolder");
+                        auto pass=page->findChild<QObject*>("sourcePassword");
+                        if(!name||!folder||!pass||page->property("mode").toInt()!=4)return setup.canceled();
+                        page->grabWindow().save(QDir::tempPath()+"/pack-source.png");
+                        name->setProperty("text",target.fileName());
+                        folder->setProperty("text",target.absolutePath());
+                        if(locked)pass->setProperty("text",qEnvironmentVariable("MAOMAO_TEST_PASSWORD"));
+                        QMetaObject::invokeMethod(page,"submit");
+                    });
+                });
+            }
             if(flags.contains("--qa-multiple")){
                 QObject::connect(&setup,&LibrarySetup::choices,&setup,[&,page](const QStringList &items){
                     if(items.size()!=3)return setup.canceled();
