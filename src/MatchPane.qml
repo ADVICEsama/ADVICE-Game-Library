@@ -16,6 +16,19 @@ Item {
     readonly property var conflicts:ready?(pair.conflicts||[]):[]
     readonly property var changes:!ready||!planning||!merging?[]:Object.keys(picks).length?
         reader.mergePreview(useB,picks):(useB?pair.intoB:pair.intoA)
+    // Older packs may omit a flag or download override. Show which side
+    // actually supplies each automatic fill, including values with a display fallback.
+    readonly property var displayedPicks:{
+        let result={}
+        if(choosing&&ready){
+            const automatic=useB?pair.intoB:pair.intoA
+            for(const field of conflicts){
+                if(!field.multi&&automatic.some(change=>change.key===field.key))
+                    result[field.key]=useB?"a":"b"
+            }
+        }
+        return Object.assign(result,picks)
+    }
     function selectField(field,side){
         let next=Object.assign({},picks)
         next[field]=side
@@ -84,7 +97,7 @@ Item {
         x:pane.pad;width:parent.width-2*x
         model:pane.ready?(pane.different?pane.pair.fields.filter(f=>f.changed):pane.pair.fields):[]
     }
-    Column {
+    Grid {
         component Tab:Action {
             property bool current:false
             width:(parent.width-8)/2;height:44;flat:true
@@ -93,16 +106,17 @@ Item {
         }
         id:options;visible:pane.planning;anchors.top:head.bottom;anchors.topMargin:8
         x:pane.pad;width:parent.width-2*x;spacing:7
-        Row {width:parent.width;spacing:8
+        columns:pane.shortView&&width>=500&&tabs.visible?2:1
+        Row {id:targets;width:options.columns===2?(options.width-7)/2:options.width;spacing:8
             Repeater {model:["A","B"]
                 Action {required property int index;required property string modelData
-                    width:(options.width-8)/2;height:44;enabled:!reader.busy
+                    width:(targets.width-8)/2;height:44;enabled:!reader.busy
                     text:(pane.merging?"合并至 ":"只保留 ")+modelData
                     selected:pane.chosen&&pane.useB===(index===1)
                     onClicked:{pane.useB=index===1;pane.chosen=true;pane.removeOther=!pane.merging}}
             }
         }
-        Row {visible:pane.merging&&pane.conflicts.length>0;width:parent.width;spacing:8;enabled:!reader.busy
+        Row {id:tabs;visible:pane.merging&&pane.conflicts.length>0;width:targets.width;spacing:8;enabled:!reader.busy
             Tab {text:"逐项选择  "+pane.conflicts.length;current:pane.choosing;onClicked:{pane.removeOther=false;pane.choosing=true}}
             Tab {text:"合并预览  "+pane.changes.length;current:!pane.choosing;onClicked:pane.choosing=false}
         }
@@ -111,7 +125,7 @@ Item {
         enabled:!reader.busy
         visible:pane.planning;anchors.top:options.bottom;anchors.topMargin:6;anchors.bottom:actions.top
         x:pane.pad;width:parent.width-2*x;leftLabel:choosing?"A":"原有";rightLabel:choosing?"B":"合并后"
-        choosing:pane.choosing;useB:pane.useB;picks:pane.picks
+        choosing:pane.choosing;useB:pane.useB;picks:pane.displayedPicks
         onChoose:(field,side)=>pane.selectField(field,side)
         model:pane.planning&&pane.merging?(choosing?pane.conflicts:pane.changes):[]
         header:Column {
