@@ -111,7 +111,7 @@ class Catalog final : public QAbstractListModel {
         }
         return out;
     }
-    void apply(int requested=0){
+    void apply(int requested=0,bool reusePage=false){
         matches.clear();matches.reserve(games.size());
         counts.fill(0,groupOf.size());
         QString key=norm(filterText);
@@ -152,7 +152,7 @@ class Catalog final : public QAbstractListModel {
         }
         naturalOrder=matches;
         sortResults();
-        publish(requested);
+        publish(requested,reusePage);
     }
     void sortResults(){
         if(ordering==9){
@@ -361,7 +361,10 @@ public:
         rowKey.swap(prepared->key);
         games.swap(prepared->games);groups.swap(prepared->groups);
         groupOf.swap(prepared->groupOf);lookup.swap(prepared->lookup);
-        apply();freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
+        // A page of the same length can rebind its roles just like next/previous
+        // page. A different length still requires a reset in publish().
+        apply(0,paged&&prepared!=&local);
+        freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
     }
     // Value data only. Local switches can build the complete search index off the GUI thread.
     static void prepare(Prepared &out,const QString &base,const QJsonObject &doc,bool demo){

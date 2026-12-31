@@ -156,6 +156,19 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
             if(!pump()||catalog.tile(catalog.locate("G0"))["name"]!="新版作品")return 312;
             return 0;
         }
+        if(phone){
+            catalog.go(0);
+            int resets=0;
+            const auto watchReset=QObject::connect(&catalog,&QAbstractItemModel::modelReset,win,[&]{++resets;});
+            const auto original=catalog.tile(0)["name"];
+            reader.switchLibrary(shelf.slot(shelf.target(b)),{},false);
+            const bool rebound=pump(120)&&catalog.tile(0)["name"]!=original&&catalog.librarySize()==36;
+            reader.switchLibrary("home",{},false);
+            const bool returned=pump(120)&&catalog.tile(0)["name"]==original&&catalog.librarySize()==2200;
+            QObject::disconnect(watchReset);
+            qInfo()<<"shelf-page-resets"<<resets<<catalog.rowCount();
+            if(!rebound||!returned||(catalog.rowCount()==catalog.pageSize()&&resets))return 323;
+        }
         auto change=pack("海港第二版","海港来信",64);
         change["libraryId"]=a["libraryId"];
         if(!importSample(change)||shelf.files().size()!=2||catalog.librarySize()!=64||!QFileInfo(shelf.home+".previous").isFile())return 231;
