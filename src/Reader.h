@@ -419,15 +419,18 @@ public:
         });
         worker->start(QThread::LowPriority);
     }
-    Q_INVOKABLE void resolvePair(bool useB,bool merge,bool remove){
+    Q_INVOKABLE QVariantList mergePreview(bool useB,const QVariantMap &choices) const{
+        return match?match->preview(useB,choices):QVariantList{};
+    }
+    Q_INVOKABLE void resolvePair(bool useB,bool merge,bool remove,QVariantMap choices={}){
         if(busy)return;
         if(!match||scanning||editing||testing||!accepted||(!merge&&!remove)){
             emit pairSaved(false,"对比已过期，请返回重新查重。");return;
         }
         auto job=std::make_shared<Resolution>();
         busy=true;emit changed();
-        worker=QThread::create([job,pair=match,store=shelf,current=cache,useB,merge,remove]{
-            try{job->run(store,useB?pair->b:pair->a,useB?pair->a:pair->b,merge,remove,current);}
+        worker=QThread::create([job,pair=match,store=shelf,current=cache,useB,merge,remove,choices]{
+            try{job->run(store,useB?pair->b:pair->a,useB?pair->a:pair->b,merge,remove,current,pair->selection(useB,choices));}
             catch(const QString &reason){job->error=reason;}
             catch(...){job->error="操作未完成，请检查本地可用空间。";}
         });

@@ -11,8 +11,18 @@ Item {
     property bool chosen:false
     property bool removeOther:false
     property bool finished:false
-    readonly property var changes:ready?(useB?pair.intoB:pair.intoA):[]
+    property var picks:({})
+    property bool choosing:false
+    readonly property var conflicts:ready?(pair.conflicts||[]):[]
+    readonly property var changes:!ready||!planning||!merging?[]:Object.keys(picks).length?
+        reader.mergePreview(useB,picks):(useB?pair.intoB:pair.intoA)
+    function selectField(field,side){
+        let next=Object.assign({},picks)
+        next[field]=side
+        picks=next
+    }
     function plan(merge){
+        picks={};choosing=merge&&conflicts.length>0
         merging=merge;removeOther=!merge;useB=false;chosen=merge;planning=true
     }
     property var pair:({})
@@ -75,6 +85,12 @@ Item {
         model:pane.ready?(pane.different?pane.pair.fields.filter(f=>f.changed):pane.pair.fields):[]
     }
     Column {
+        component Tab:Action {
+            property bool current:false
+            width:(parent.width-8)/2;height:44;flat:true
+            Rectangle {width:parent.width;height:parent.current?3:1;anchors.bottom:parent.bottom
+                color:parent.current?(catalog.dark?root.yellow:root.ink):root.line}
+        }
         id:options;visible:pane.planning;anchors.top:head.bottom;anchors.topMargin:8
         x:pane.pad;width:parent.width-2*x;spacing:7
         Row {width:parent.width;spacing:8
@@ -83,28 +99,36 @@ Item {
                     width:(options.width-8)/2;height:44;enabled:!reader.busy
                     text:(pane.merging?"合并至 ":"只保留 ")+modelData
                     selected:pane.chosen&&pane.useB===(index===1)
-                    onClicked:{pane.useB=index===1;pane.chosen=true}}
+                    onClicked:{pane.useB=index===1;pane.chosen=true;pane.removeOther=!pane.merging}}
             }
+        }
+        Row {visible:pane.merging&&pane.conflicts.length>0;width:parent.width;spacing:8;enabled:!reader.busy
+            Tab {text:"逐项选择  "+pane.conflicts.length;current:pane.choosing;onClicked:{pane.removeOther=false;pane.choosing=true}}
+            Tab {text:"合并预览  "+pane.changes.length;current:!pane.choosing;onClicked:pane.choosing=false}
         }
     }
     WorkDiff {
+        enabled:!reader.busy
         visible:pane.planning;anchors.top:options.bottom;anchors.topMargin:6;anchors.bottom:actions.top
-        x:pane.pad;width:parent.width-2*x;leftLabel:"原有";rightLabel:"合并后"
-        model:pane.planning&&pane.merging?pane.changes:[]
+        x:pane.pad;width:parent.width-2*x;leftLabel:choosing?"A":"原有";rightLabel:choosing?"B":"合并后"
+        choosing:pane.choosing;useB:pane.useB;picks:pane.picks
+        onChoose:(field,side)=>pane.selectField(field,side)
+        model:pane.planning&&pane.merging?(choosing?pane.conflicts:pane.changes):[]
         header:Column {
             width:parent.width-8;spacing:6
             Label {width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.2;font.bold:true
                 text:!pane.ready?"":!pane.chosen?"请先选择要保留的版本":(pane.merging?"写入":"保留")+"「"+(pane.useB?pane.pair.b:pane.pair.a).library+"」的《"+(pane.useB?pane.pair.b:pane.pair.a).name+"》"}
             Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
-                text:!pane.merging?"同名或同编号也可能是不同作品，请核对后再移除。":pane.changes.length?
-                    "补齐空项，合并标签、平台、别名和链接。冲突时沿用所选版本。":"当前版本已包含可合并的资料，可换另一份或返回。"}
-            Row {visible:pane.merging&&pane.changes.length>0;enabled:!reader.busy;width:parent.width;spacing:6
+                text:!pane.merging?"同名或同编号也可能是不同作品，请核对后再移除。":pane.choosing?
+                    "默认沿用目标库，多选项合并。空项会自动补齐。":pane.changes.length?
+                    "请核对下方变更。未列出的字段保持原样。":"当前版本已包含可合并的资料，可换另一份或返回。"}
+            Row {visible:!pane.choosing&&pane.merging&&pane.changes.length>0;enabled:!reader.busy;width:parent.width;spacing:6
                 Action {width:(parent.width-6)/2;height:44;text:"保留另一份";selected:!pane.removeOther;onClicked:pane.removeOther=false}
                 Action {width:(parent.width-6)/2;height:44;text:"移除另一份";selected:pane.removeOther;onClicked:pane.removeOther=true}
             }
-            Label {visible:pane.chosen&&pane.removeOther&&pane.ready;width:parent.width;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+            Label {visible:!pane.choosing&&pane.chosen&&pane.removeOther&&pane.ready;width:parent.width;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:!pane.ready?"":"将从「"+(pane.useB?pane.pair.a:pane.pair.b).library+"」移除《"+(pane.useB?pane.pair.a:pane.pair.b).name+"》"}
-            Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
+            Label {visible:!pane.choosing;width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:"只改本机书架，写入前会替换该库的上一版备份。"}
             Item {height:2;width:1}
         }
@@ -122,9 +146,9 @@ Item {
                 text:pane.planning?"取消":pane.ready?"返回":"返回查重";onClicked:pane.back()}
             Action {visible:pane.ready&&!pane.planning;width:(parent.width-12)/3;height:46;text:"保留一份";onClicked:pane.plan(false)}
             Action {visible:pane.ready;height:46;width:pane.planning?parent.width*.68-6:(parent.width-12)/3
-                enabled:!pane.planning||(pane.chosen&&(!pane.merging||pane.changes.length>0));selected:true
-                text:reader.busy?"处理中…":!pane.planning?"合并信息":pane.merging?(pane.removeOther?"合并并移除":"确认合并"):!pane.chosen?"确认移除":"确认移除 "+(pane.useB?"A":"B")
-                onClicked:if(!pane.planning)pane.plan(true);else reader.resolvePair(pane.useB,pane.merging,pane.removeOther)}
+                enabled:!pane.planning||(pane.chosen&&(!pane.merging||pane.choosing||pane.changes.length>0));selected:true
+                text:reader.busy?"处理中…":!pane.planning?"合并信息":pane.choosing?"预览变更":pane.merging?(pane.removeOther?"合并并移除":"确认合并"):!pane.chosen?"确认移除":"确认移除 "+(pane.useB?"A":"B")
+                onClicked:if(!pane.planning)pane.plan(true);else if(pane.choosing)pane.choosing=false;else reader.resolvePair(pane.useB,pane.merging,pane.removeOther,pane.picks)}
         }
     }
 }

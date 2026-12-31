@@ -97,7 +97,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!view||view->property("pair").toMap()["fields"].toList().size()<6
            ||!pump(160)||!win->grabWindow().save(prefix+"-pair.png"))return 282;
         if(!QMetaObject::invokeMethod(view,"plan",Q_ARG(QVariant,QVariant(true)))||!pump(140)
-           ||!win->grabWindow().save(prefix+"-merge.png")||!QMetaObject::invokeMethod(popup,"back"))return 284;
+           ||!view->property("choosing").toBool()||!win->grabWindow().save(prefix+"-choices.png"))return 304;
+        if(!QMetaObject::invokeMethod(view,"selectField",Q_ARG(QVariant,QVariant("summary")),Q_ARG(QVariant,QVariant("b"))))return 305;
+        view->setProperty("choosing",false);
+        if(!pump(120)||view->property("changes").toList().size()<2||!win->grabWindow().save(prefix+"-merge.png")||!QMetaObject::invokeMethod(popup,"back"))return 284;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||popup->property("mode")!="duplicates")return 283;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||rows().size()!=2)return 276;
         QSettings(shelf.home+".ini",QSettings::IniFormat).setValue("consented",false);
@@ -382,17 +385,48 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         auto extra=bg;extra["id"]="sibling";extra["legacyId"]="00002";
         bg["cover"]=extra["cover"]=QJsonObject{{"thumb",ref},{"full",ref}};
         bb["games"]=QJsonArray{bg,extra};
+        auto artwork=[](QColor color){
+            QImage image(48,32,QImage::Format_RGB32);image.fill(color);
+            QByteArray result;QBuffer buffer(&result);buffer.open(QIODevice::WriteOnly);image.save(&buffer,"JPEG");
+            return result;
+        };
+        const auto artA=artwork(Qt::red),artB=artwork(Qt::cyan);
         auto seed=[&](const QString &path,const QJsonObject &doc,QByteArray bytes){
             cards::Index data{{"data/games.js",mobile::payload(doc)},{ref,bytes}};
             mobile::write(path,data,{});Shelf::index(path,doc,data,true);
         };
-        seed(pa,aa,"first");seed(pb,bb,"second");
+        seed(pa,aa,artA);seed(pb,bb,artB);
         if(!inspectA())return 292;
         reader.resolvePair(false,true,true);
         if(!pump()||count(pb)!=1||count(pb+".previous")!=2||count(pa)!=1)return 293;
         auto finalA=Shelf::readLocal(pa);
         auto photo=Shelf::document(finalA)["games"][0]["cover"]["thumb"].toString();
-        if(photo==ref||finalA.value(photo)!="second"||finalA.value(ref)!="first"||Shelf::readLocal(pb).value(ref)!="second")return 294;
+        if(photo==ref||finalA.value(photo)!=artB||finalA.value(ref)!=artA||Shelf::readLocal(pb).value(ref)!=artB)return 294;
+        ag["cover"]=bg["cover"];ag["rating"]=0;bg["rating"]=9;bg["id"]="other";
+        aa["games"]=QJsonArray{ag};bb["games"]=QJsonArray{bg};
+        bb["sources"]=QJsonObject{{"S1",QJsonObject{{"label","另一类"}}}};
+        seed(pa,aa,artA);seed(pb,bb,artB);
+        if(!inspectA())return 297;
+        const QVariantMap picks{{"summary","b"},{"cover","b"},{"rating","a"},{"source","b"},{"genres","a"},{"platforms","b"},{"id","b"}};
+        QSet<QString> changed;
+        for(const auto &r:reader.mergePreview(false,picks))changed.insert(r.toMap()["key"].toString());
+        if(!changed.contains("cover")||!changed.contains("summary")||changed.contains("rating")||changed.contains("genres"))return 298;
+        const auto untouched=contents(pb);
+        reader.resolvePair(false,true,false,picks);
+        if(!pump()||contents(pb)!=untouched)return 299;
+        const auto files=Shelf::readLocal(pa);
+        const auto saved=Shelf::document(files);
+        const auto g=saved["games"][0].toObject();
+        if(g["id"]!=ag["id"]||g["rating"]!=ag["rating"]||g["summary"]!=bg["summary"]||g["genres"]!=ag["genres"]
+           ||g.contains("platforms")||files.value(g["cover"]["thumb"].toString())!=artB
+           ||Transfer::category(saved["sources"].toObject(),g["source"].toString())!="另一类"){qWarning()<<"choice check"<<g<<saved["sources"]<<changed;return 300;}
+        seed(pa,aa,artA);
+        if(!inspectA())return 301;
+        reader.resolvePair(true,true,false,{{"name","a"},{"summary","b"},{"genres","union"}});
+        if(!pump())return 302;
+        const auto intoB=Shelf::document(Shelf::readLocal(pb))["games"][0].toObject();
+        if(intoB["name"]!=ag["name"]||intoB["id"]!=bg["id"]||intoB["summary"]!=bg["summary"]
+           ||!intoB["aliases"].toArray().contains("再版"))return 303;
         qInfo()<<"shelf tests passed";return 0;
     }catch(const QString &s){qWarning()<<s;return 237;}
 }

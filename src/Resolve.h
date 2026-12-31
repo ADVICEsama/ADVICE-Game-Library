@@ -27,7 +27,7 @@ struct Resolution {
                 throw QStringLiteral("作品已变化，请重新查重。");
         }
     };
-    void run(const Shelf &shelf,const Entry &keep,const Entry &other,bool merge,bool remove,const QString &current){
+    void run(const Shelf &shelf,const Entry &keep,const Entry &other,bool merge,bool remove,const QString &current,const Match::Selection &s={}){
         QLockFile lock(shelf.home+".shelf.lock");
         if(!lock.tryLock(1000))throw QStringLiteral("游戏库正在写入，请稍后重试。");
         if(keep.file==other.file||(!keep.identity.isEmpty()&&keep.identity==other.identity))
@@ -45,8 +45,30 @@ struct Resolution {
         Library src(other);
         keep.verify();other.verify();
         if(merge){
-            auto result=Match::combine(keep.raw,other.raw);
-            if(!Match::hasCover(keep.raw)&&Match::hasCover(other.raw)){
+            auto result=Match::combine(keep.raw,other.raw,s);
+            if(s.take.contains("source")){
+                auto groups=dest.doc["sources"].toObject();
+                const auto label=other.game["source"].toString().trimmed();
+                QString key;
+                for(auto it=groups.constBegin();it!=groups.constEnd();++it)
+                    if(Transfer::category(groups,it.key())==label){key=it.key();break;}
+                if(key.isEmpty()){
+                    key="S-"+Shelf::fresh();
+                    groups.insert(key,QJsonObject{{"label",label}});
+                    dest.doc["sources"]=groups;
+                }
+                result["source"]=key;
+            }
+            if(s.take.contains("source")||s.take.contains("legacyId")){
+                const auto groups=dest.doc["sources"].toObject();
+                const auto label=Transfer::category(groups,result["source"].toString());
+                for(int i=0;i<dest.games.size();++i){
+                    const auto g=dest.games.at(i).toObject();
+                    if(i!=dest.index&&Transfer::number(g)==Transfer::number(result)&&Transfer::category(groups,g["source"].toString())==label)
+                        throw QStringLiteral("目标库已有相同来源和编号的作品，请更换编号或来源后重试。");
+                }
+            }
+            if((!Match::hasCover(keep.raw)||s.take.contains("cover"))&&Match::hasCover(other.raw)){
                 auto cover=result["cover"].toObject();
                 QHash<QString,QString> refs;
                 for(auto k:{"thumb","full"}){

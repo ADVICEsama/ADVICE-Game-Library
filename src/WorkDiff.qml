@@ -3,6 +3,10 @@ import QtQuick.Controls.Basic as Basic
 
 ListView {
     id:list
+    property bool choosing:false
+    property bool useB:false
+    property var picks:({})
+    signal choose(string field,string side)
     property string leftLabel:"A"
     property string rightLabel:"B"
     readonly property bool narrow:width<540
@@ -42,6 +46,21 @@ ListView {
             }
             Action {visible:row.expanded||first.cut||second.cut;text:row.expanded?"收起":"查看全文";flat:true;height:44;width:parent.width
                 onClicked:row.expanded=!row.expanded}
+            Row {
+                id:buttons;visible:list.choosing;width:parent.width;spacing:6
+                readonly property string picked:list.picks[row.modelData.key]||(row.modelData.multi?"union":list.useB?"b":"a")
+                Repeater {
+                    model:!list.choosing?[]:row.modelData.multi?["a","union","b"]:["a","b"]
+                    Action {
+                        required property string modelData
+                        width:row.modelData.multi?(buttons.width-12)/3:(buttons.width-6)/2;height:44
+                        text:modelData==="union"?"合并":modelData==="a"?"选 A":"选 B"
+                        selected:buttons.picked===modelData
+                        color:pushed?root.dim:selected?(modelData==="b"?"#74e6ed":modelData==="union"?"#b5ecc6":root.yellow):over?root.hover:root.sheet
+                        onClicked:list.choose(row.modelData.key,modelData)
+                    }
+                }
+            }
         }
     }
 }
