@@ -630,7 +630,9 @@ private:
         auto raw=std::make_shared<QJsonObject>();
         auto latest=std::make_shared<QString>();
         const auto imageBase="image://cards/"+Shelf::fresh()+"/";
-        auto prepared=local&&!previous&&!testing?std::make_shared<Catalog::Prepared>():nullptr;
+        // Unlocking a legacy cache with a password rewrites its local envelope.
+        // Only a read-only cache switch can compare the same stamp across the whole load.
+        auto prepared=local&&!previous&&!testing&&password.isEmpty()?std::make_shared<Catalog::Prepared>():nullptr;
         worker=QThread::create([this,imageBase,prepared,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
                                 fork=separate&&!local&&server.isEmpty(),test=testing,server,login,digest,latest]{
             try{
