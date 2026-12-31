@@ -59,12 +59,19 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!popup||!popup->property("opened").toBool()||!search||!win->grabWindow().save(prefix+".png"))return 227;
         search->setProperty("text","#42");
         if(!pump(450)||rows().size()!=2||!win->grabWindow().save(prefix+"-search.png"))return 228;
-        QMetaObject::invokeMethod(popup,"close");pump(100);
         QElapsedTimer timer;timer.start();
         reader.scan("海港来信",false);
         if(!pump()||rows().size()!=1||rows()[0].toMap()["gameId"]!="G0")return 229;
-        qInfo()<<"shelf-search-ms"<<timer.restart();
-        reader.switchLibrary("home","G0",false);
+        qInfo()<<"shelf-search-ms"<<timer.elapsed();
+        pump(80);
+        const auto entry=[](auto &self,QQuickItem *node)->QQuickItem*{
+            if(node->objectName()=="shelfEntry_home"&&node->isVisible())return node;
+            for(auto child:node->childItems())if(auto hit=self(self,child))return hit;
+            return nullptr;
+        };
+        auto button=entry(entry,win->contentItem());
+        timer.restart();
+        if(!button||!QMetaObject::invokeMethod(button,"clicked"))return 244;
         if(!pump()||!catalog.tile(catalog.locate("G0"))["favorite"].toBool()||!catalog.property("history").toStringList().contains("海岸"))return 230;
         qInfo()<<"shelf-switch-ms"<<timer.restart();
         if(win->property("opened").toInt()!=catalog.locate("G0"))return 239;

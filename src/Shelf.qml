@@ -24,6 +24,11 @@ Basic.Popup {
         mode="list";hiddenList=false;problem="";book={};search.clear();delay.stop()
         open();refresh();surface.forceActiveFocus()
     }
+    // Closing releases every delegate. Keep the hand-off in the popup's context.
+    function choose(slot,game){
+        reader.switchLibrary(slot,game,false)
+        close()
+    }
     function back(){
         if(reader.busy)return
         if(mode==="restore"){mode="edit";return}
@@ -127,9 +132,9 @@ Basic.Popup {
                     border.color:openBook.visualFocus?root.ink:row.active&&!hit?root.dim:root.line
                     Rectangle {visible:tile.row.active&&!tile.hit;x:1;y:1;width:4;height:parent.height-2;color:root.yellow}
                     Basic.AbstractButton {
-                        id:openBook;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit?0:50
+                        id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit?0:50
                         text:tile.hit?tile.row.game:tile.row.title
-                        onClicked:{const key=tile.row.slot,game=tile.row.gameId||"";shelf.close();reader.switchLibrary(key,game,false)}
+                        onClicked:shelf.choose(tile.row.slot,tile.row.gameId||"")
                         HoverHandler {cursorShape:Qt.PointingHandCursor}
                     }
                     Rectangle {
