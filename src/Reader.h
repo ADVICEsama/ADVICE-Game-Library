@@ -5,6 +5,7 @@
 #include "MobileCards.h"
 #include "Transfer.h"
 #include "Delta.h"
+#include "UpdateLog.h"
 #include "Resolve.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
@@ -544,11 +545,15 @@ public:
         details.reset();updatePreview.clear();emit previewChanged();
         reply->accepted=accept;reply->answered.release();
     }
+    Q_INVOKABLE QVariantList updateHistory() const {
+        return UpdateLog{shelf.home+".updates.json"}.read().toVariantList();
+    }
     Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetchBatch);}
     void runBatch(const QVariantList &jobs,delta::Fetch fetch){
         if(testing||!accepted||editing||busy||jobs.isEmpty())return;
         busy=true;emit changed();
         worker=QThread::create([this,store=shelf,jobs,fetch]{
+            QJsonArray records;
             for(const auto &request:jobs){
                 if(QThread::currentThread()->isInterruptionRequested())break;
                 const auto job=request.toMap();
@@ -570,7 +575,10 @@ public:
                 }catch(...){text="检查失败，请重试";}
                 emit libraryProgress(slot,(batch.retried?QStringLiteral("已重试 · "):QString())+text,state=="updated");
                 emit libraryOutcome(slot,state);
+                const QString detail=state=="updated"?text:state=="skipped"||state=="failed"?batch.phase:QString();
+                UpdateLog::add(records,slot,state,detail,batch.retried);
             }
+            if(!UpdateLog{store.home+".updates.json"}.append(records))emit historyNotSaved();
         });
         connect(worker,&QThread::finished,this,[this]{
             worker->deleteLater();worker=nullptr;busy=false;
@@ -801,6 +809,7 @@ signals:
     void shelfChanged();
     void libraryProgress(QString slot,QString text,bool updated);
     void libraryOutcome(QString slot,QString state);
+    void historyNotSaved();
     void updatesFinished();
     void transferFinished(bool copied,QString text);
     void gameRequested(QString gameId);

@@ -40,6 +40,22 @@ Basic.Popup {
     property int batchCount:0
     property bool reloadAfter:false
     property bool stopping:false
+    property bool logOpen:false
+    property bool logError:false
+    property var logEntries:[]
+    function showLog(){
+        if(reader.busy)return
+        Qt.inputMethod.hide()
+        const names=new Map()
+        for(const row of reader.libraries)names.set(row.slot,row.title)
+        logEntries=reader.updateHistory().map(entry=>{
+            entry.title=names.get(entry.slot)||"其他本地库"
+            return entry
+        })
+        logOpen=true
+        history.positionViewAtBeginning()
+        history.forceActiveFocus()
+    }
     property int failureCount:0
     function retryFailed(){
         if(reader.busy||!finished||!failureCount)return
@@ -61,7 +77,7 @@ Basic.Popup {
         })
     }
     function beginSync(){
-        failureCount=0;finished=false;batchCount=0;problem="";stopping=false;mode="sync"
+        logOpen=false;logError=false;failureCount=0;finished=false;batchCount=0;problem="";stopping=false;mode="sync"
     }
     function checkUpdates(){
         let jobs=[]
@@ -76,7 +92,7 @@ Basic.Popup {
             jobs.push({slot:row.info.slot,server:row.info.server,login:row.login,password:row.password||row.login})
         }
         if(!jobs.length)return
-        problem=""
+        problem="";logError=false
         for(let i=0;i<hosts.count;++i){
             let row=hosts.itemAt(i)
             row.login="";row.password=""
@@ -100,6 +116,7 @@ Basic.Popup {
     }
     function back(){
         if(reader.busy)return
+        if(logOpen){logOpen=false;logEntries=[];logButton.forceActiveFocus();return}
         if(inspecting){pairLoader.item.back();return}
         if(finished){close();return}
         if(comparing){mode="list";refresh();books.positionViewAtBeginning();return}
@@ -160,6 +177,7 @@ Basic.Popup {
                 if(row.info.slot===slot)row.failed=state==="failed"
             }
         }
+        function onHistoryNotSaved(){shelf.logError=true}
         function onUpdatesFinished(){
             shelf.failureCount=0
             details.contentY=0
@@ -195,7 +213,7 @@ Basic.Popup {
             Rectangle {x:shelf.pad;y:parent.height*.5-height*.5;width:5;height:shelf.small?24:38;color:root.yellow;rotation:9}
             Column {x:shelf.pad+17;anchors.verticalCenter:parent.verticalCenter;spacing:3
                 Label {font.pixelSize:shelf.small?19:23;font.bold:true;color:"#f5f6ee"
-                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",duplicates:"跨库查重",pair:"作品对比",sync:"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
+                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",duplicates:"跨库查重",pair:"作品对比",sync:shelf.logOpen?"更新记录":"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
                 Label {visible:!shelf.small;text:"L I B R A R Y   /   0 5 . 1";font.pixelSize:10;color:"#b7c0c1";font.bold:true}
             }
             Image {visible:!shelf.small&&shelf.width>345;anchors.right:exit.left;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter
@@ -323,16 +341,59 @@ Basic.Popup {
                 else shelf.mode="duplicates"
             })
         }
+        ListView {
+            id:history
+            visible:shelf.logOpen
+            anchors.top:banner.bottom;anchors.bottom:footer.top
+            x:shelf.pad;width:parent.width-2*x
+            clip:true;boundsBehavior:Flickable.StopAtBounds
+            model:shelf.logEntries
+            Basic.ScrollBar.vertical:Basic.ScrollBar {}
+            header:Label {
+                width:history.width;height:48;text:"仅保存在本机   /   最近 100 条";color:root.dim
+            }
+            Label {visible:!history.count;anchors.centerIn:parent;text:"还没有更新记录";color:root.dim}
+            delegate:Item {
+                id:eventRow
+                required property var modelData
+                readonly property var entry:modelData
+                readonly property bool failed:entry.state==="failed"
+                width:history.width-10;height:84
+                Rectangle {width:4;height:48;y:18;color:eventRow.failed?(catalog.dark?"#ffabab":"#b33131"):
+                    eventRow.entry.state==="updated"?root.yellow:root.line}
+                Label {x:15;y:14;width:result.x-x-8;height:26
+                    text:eventRow.entry.title;textFormat:Text.PlainText;elide:Text.ElideRight;font.bold:true;font.pixelSize:16}
+                Label {id:result;y:14;height:26;anchors.right:parent.right;font.bold:true
+                    text:({updated:"已更新",current:"已是最新",failed:"失败",skipped:"已跳过",stopped:"已停止"})[eventRow.entry.state]||"未知"
+                    color:eventRow.failed?(catalog.dark?"#ffabab":"#a12626"):root.ink}
+                Label {x:15;y:43;height:25;width:parent.width-x
+                    text:eventRow.entry.time+(eventRow.entry.retried?"   ·   已重试":"")+(eventRow.entry.detail?"   ·   "+eventRow.entry.detail:"")
+                    textFormat:Text.PlainText;elide:Text.ElideRight;color:root.dim;font.pixelSize:13}
+                Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.line}
+            }
+        }
         Flickable {
             id:details;anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x
-            visible:shelf.mode!=="list"&&!shelf.comparing&&!shelf.inspecting;enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
+            visible:!shelf.logOpen&&shelf.mode!=="list"&&!shelf.comparing&&!shelf.inspecting;enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
             Basic.ScrollBar.vertical:Basic.ScrollBar {}
             onVisibleChanged:contentY=0
             Column {id:form;width:parent.width-8;y:16;spacing:10
                 Column {
                     visible:shelf.syncing;width:parent.width;spacing:10
-                    Label {width:parent.width;wrapMode:Text.Wrap;lineHeight:1.3;color:root.dim
-                        text:shelf.finished?(shelf.failureCount?"选择「重试失败项」后，重新输入密码即可。已成功的库会自动取消勾选。":"本轮检查已结束。"):shelf.failureCount?"已勾选失败的游戏库，请重新填写密码。":hosts.count?"逐库确认更新，可跳过。网络中断时自动重试一次。密码仅本次使用。":"暂无联网游戏库。返回书架，选择「导入 / 在线更新」，登录服务器并导入一次。"}
+                    Row {
+                        spacing:8;width:parent.width
+                        Column {
+                            width:parent.width-logButton.width-parent.spacing
+                            anchors.verticalCenter:parent.verticalCenter;spacing:4
+                            Caption {text:shelf.finished?(shelf.failureCount?"有 "+shelf.failureCount+" 个库未更新":"本轮检查已结束"):
+                                reader.busy?"正在检查 "+shelf.batchCount+" 个库":hosts.count?"已选 "+shelf.batchCount+" / "+hosts.count+" 个库":"暂无联网游戏库"}
+                            Label {width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;color:root.dim;font.pixelSize:13
+                                text:shelf.logError?"本次记录未保存，请检查本机空间。":shelf.finished?(shelf.failureCount?"重试时只勾选失败项。":"密码已清空。"):
+                                    !hosts.count?"从书架「导入 / 在线更新」添加。":reader.busy?"可逐库确认或跳过。":shelf.failureCount?"重试前请重新输入密码。":"优先增量，逐库确认。密码仅本次使用。"}
+                        }
+                        Command {id:logButton;title:"更新记录";symbol:"clock";height:46;width:shelf.slim?102:116
+                            enabled:!reader.busy;onClicked:shelf.showLog()}
+                    }
                     Repeater {
                         id:hosts;model:shelf.syncing?reader.libraries.filter(r=>!!r.server):[]
                         delegate:Rectangle {
@@ -443,7 +504,9 @@ Basic.Popup {
                 Command {height:48;width:48;symbol:"prev";hint:"上一页";enabled:shelf.report.page>0;onClicked:{reader.duplicatePage(shelf.report.page-1);books.positionViewAtBeginning()}}
                 Command {height:48;width:48;symbol:"chevronR";hint:"下一页";enabled:shelf.report.page+1<shelf.report.pages;onClicked:{reader.duplicatePage(shelf.report.page+1);books.positionViewAtBeginning()}}
             }
-            Row {visible:!shelf.comparing;anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-x*2;spacing:10;enabled:!reader.busy||shelf.syncing
+            Command {visible:shelf.logOpen;anchors.centerIn:parent;width:Math.min(parent.width-2*shelf.pad,280)
+                title:"返回多库更新";symbol:"prev";height:48;onClicked:shelf.back()}
+            Row {visible:!shelf.logOpen&&!shelf.comparing;anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-x*2;spacing:10;enabled:!reader.busy||shelf.syncing
                 Command {id:retry;visible:shelf.syncing&&shelf.finished&&shelf.failureCount>0
                     symbol:"packSwap";title:"重试失败项 · "+shelf.failureCount;width:Math.min(190,parent.width*.56);height:48
                     onClicked:shelf.retryFailed()}

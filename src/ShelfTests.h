@@ -394,6 +394,17 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         });
         if(!pump(120)||recovered!=2||offline!=2||rejected!=1||popup->property("failureCount")!=2
            ||!win->grabWindow().save(prefix+"-retry.png"))return 315;
+        const auto events=reader.updateHistory();
+        auto last=events.value(0).toMap();
+        if(events.size()!=10||last.value("state")!="failed"||last.value("slot")!=shelf.slot(two)
+           ||last.value("retried").toBool()||!events[1].toMap()["retried"].toBool()
+           ||events[2].toMap()["state"]!="current"||!events[2].toMap()["retried"].toBool()
+           ||events[4].toMap()["state"]!="skipped"||events[5].toMap()["state"]!="updated")return 318;
+        const auto metadata=contents(shelf.home+".updates.json");
+        if(metadata.isEmpty()||metadata.contains(secret.toUtf8())||metadata.contains("https://")
+           ||metadata.contains(QString("服务器拒绝登录").toUtf8())||metadata.contains("password"))return 319;
+        if(!QMetaObject::invokeMethod(popup,"showLog")||!pump(180)||popup->property("logEntries").toList().size()!=10
+           ||!win->grabWindow().save(prefix+"-history.png")||!QMetaObject::invokeMethod(popup,"back")||!pump(100))return 320;
         if(!QMetaObject::invokeMethod(popup,"retryFailed")||!pump(160)||popup->property("batchCount")!=2
            ||popup->property("finished").toBool()||!win->grabWindow().save(prefix+"-reselected.png"))return 316;
         // Stop during the delay must cancel both the retry and remaining jobs.
@@ -410,7 +421,13 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
             qWarning()<<"stop during retry"<<ended<<stopped<<popup->property("failureCount");
             return 317;
         }
-        qInfo()<<"shelf retry checks passed";
+        if(reader.updateHistory().first().toMap()["state"]!="stopped")return 321;
+        UpdateLog sampleLog{base+"/history-limit.json"};
+        QJsonArray sampleRows;
+        for(int i=0;i<125;++i)UpdateLog::add(sampleRows,"home","current",QString::number(i),false);
+        if(!sampleLog.append(sampleRows)||!sampleLog.append(sampleRows)||sampleLog.read().size()!=100
+           ||sampleLog.read().at(99).toObject()["detail"]!="25")return 322;
+        qInfo()<<"shelf retry and update history checks passed";
         // An existing path can refer to a different cover in another library.
         auto source=Shelf::document(Shelf::readLocal(one));
         auto recipient=Shelf::document(Shelf::readLocal(two));
