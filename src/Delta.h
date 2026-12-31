@@ -92,7 +92,65 @@ inline void mark(const QString &file,const QString &version,const QString &serve
     if(version.isEmpty()){meta.remove("stamp");meta.remove("sha256");}
     else{meta.setValue("stamp",cardserver::stamp(file));meta.setValue("sha256",version);}
 }
-inline QString merge(const QString &file,cards::Index &patch,const QJsonObject &p){
+// The counter is exact, while only a small, fixed number of labels crosses
+// into QML. No download addresses, image bytes or descriptions are returned.
+struct Changes {
+    int count=0;
+    QVariantList examples;
+    void add(const QJsonObject &game,const QString &reason,bool consented){
+        ++count;
+        if(!consented||examples.size()>=40)return;
+        examples.append(QVariantMap{{"name",game["name"].toString().left(150)},
+            {"number",game["legacyId"].toVariant().toString().left(30)},{"detail",reason.left(160)}});
+    }
+    QVariantMap section() const{return {{"count",count},{"items",examples}};}
+};
+inline QVariantMap describe(const QString &file,const QJsonObject &prev,const QJsonObject &next,
+                            const QSet<QString> &media,bool incremental){
+    const auto profile=prev["profile"].toObject(),incoming=next["profile"].toObject();
+    auto name=QJsonDocument::fromJson(Shelf::readIndex(file+".labels")).object()["title"].toString();
+    if(name.isEmpty())name=profile["title"].toString("本地游戏库");
+    bool consented=QSettings(file+".ini",QSettings::IniFormat).value("consented").toBool();
+    if(incoming["adultOnly"].toBool()||!incoming["notice"].toString().isEmpty()||!incoming["disclaimer"].toString().isEmpty()){
+        for(auto k:{"title","about","notice","disclaimer","adultOnly"})if(profile[k]!=incoming[k])consented=false;
+    }
+    Changes added,edited,removed;
+    const auto before=prev["games"].toArray(),after=next["games"].toArray();
+    auto left=records(before);
+    bool reordered=false;
+    for(int i=0;i<after.size();++i){
+        const auto g=after.at(i).toObject();
+        const auto id=g["id"].toString();
+        const auto old=left.take(id);
+        if(old.isEmpty()){added.add(g,"新增作品",consented);continue;}
+        if(i>=before.size()||before.at(i).toObject()["id"]!=g["id"])reordered=true;
+        auto cover=g["cover"].toObject();
+        bool artwork=old["cover"]!=g["cover"]||media.contains(cover["thumb"].toString())||media.contains(cover["full"].toString());
+        if(old==g&&!artwork)continue;
+        QStringList what;
+        if(old["name"]!=g["name"])what<<"原名 "+old["name"].toString().left(70);
+        if(old["legacyId"]!=g["legacyId"])what<<"编号变更";
+        if(artwork)what<<"封面";
+        if(old["download"]!=g["download"])what<<"下载入口";
+        if(old["summary"]!=g["summary"])what<<"简介";
+        if(old["note"]!=g["note"]||old["rating"]!=g["rating"])what<<"评价";
+        if(old["platforms"]!=g["platforms"])what<<"平台";
+        for(auto k:{"genres","themes","styles","features","extraTags","source"})
+            if(old[k]!=g[k]){what<<"分类";break;}
+        edited.add(g,what.isEmpty()?QStringLiteral("作品资料"):what.join(" · "),consented);
+    }
+    for(auto v:before)if(left.contains(v.toObject()["id"].toString()))removed.add(v.toObject(),"将从本库移除",consented);
+    QStringList fields;
+    if(profile!=incoming)fields<<"库资料";
+    if(prev["drives"]!=next["drives"])fields<<"网盘";
+    if(prev["sources"]!=next["sources"])fields<<"分类";
+    if(reordered&&!added.count&&!removed.count)fields<<"顺序";
+    if(!added.count&&!edited.count&&!removed.count&&fields.isEmpty())fields<<"版本信息";
+    return {{"ready",true},{"incremental",incremental},{"title",name.left(50)},{"consented",consented},
+        {"before",before.size()},{"after",after.size()},{"fields",fields.join("、")},
+        {"sections",QVariantList{added.section(),edited.section(),removed.section()}}};
+}
+inline QString merge(const QString &file,cards::Index &patch,const QJsonObject &p,QVariantMap *preview=nullptr){
     const auto base=cleanBase(file);
     if(base.isEmpty()||p["base"].toString()!=base)
         throw QStringLiteral("本机版本不匹配或有本地修改，未覆盖。请核对上一版或另存后导入完整包。");
@@ -118,16 +176,32 @@ inline QString merge(const QString &file,cards::Index &patch,const QJsonObject &
     cards::ensure(changes.isEmpty());
     next["games"]=games;
     for(auto v:p["removed"].toArray())cards::ensure(v.toString()!="data/games.js"&&data.remove(v.toString())==1);
-    for(auto it=patch.cbegin();it!=patch.cend();++it)if(it.key()!="data/games.js")data.insert(it.key(),it.value());
+    QSet<QString> media;
+    for(auto it=patch.cbegin();it!=patch.cend();++it)if(it.key()!="data/games.js"){
+        if(preview&&data.value(it.key())!=it.value())media.insert(it.key());
+        data.insert(it.key(),it.value());
+    }
     data["data/games.js"]=mobile::payload(next);
     Shelf::validate(next,data);
     if(content(data)!=p["result"].toString())throw QStringLiteral("增量内容校验未通过，原库未改动。");
+    if(preview)*preview=describe(file,prev,next,media,true);
     patch.swap(data);return target;
 }
 // Re-check the displayed endpoint and local version both before and after
 // I/O. No credentials are stored or shared across these requests.
 using Fetch=std::function<QByteArray(QString,QString,QString)>;
-inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch){
+// The server can fall back to a full package. Review that replacement too.
+inline QVariantMap fullPreview(const QString &path,const cards::Index &entries,const QJsonObject &doc){
+    const auto old=Shelf::readLocal(path);
+    const auto prev=Shelf::document(old);
+    if(Shelf::identity(prev)!=Shelf::identity(doc))throw QStringLiteral("游戏库不匹配，原库未改动。");
+    QSet<QString> media;
+    for(auto it=entries.cbegin();it!=entries.cend();++it)
+        if(it.key()!="data/games.js"&&it.value()!=old.value(it.key()))media.insert(it.key());
+    return describe(path,prev,doc,media,false);
+}
+using Review=std::function<bool(QVariantMap)>;
+inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const Review &review){
     const auto path=shelf.path(job.value("slot").toString());
     const auto address=cardserver::baseAddress(job.value("server").toString());
     const auto login=job.value("login").toString(),password=job.value("password").toString();
@@ -156,8 +230,16 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     QLockFile lock(shelf.home+".shelf.lock");
     if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在写入，请稍后重试。");
     check();
-    if(patch){latest=merge(path,entries,doc);doc=Shelf::document(entries);}
+    QVariantMap info;
+    if(patch){latest=merge(path,entries,doc,&info);doc=Shelf::document(entries);}
     Shelf::validate(doc,entries);
+    if(!patch)info=fullPreview(path,entries,doc);
+    const auto version=cardserver::stamp(path);
+    lock.unlock();
+    if(!review(info))throw QStringLiteral("已跳过，原库未改动。");
+    if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在写入，请稍后重试。");
+    check();
+    if(version!=cardserver::stamp(path))throw QStringLiteral("预览期间游戏库已变化，请重新检查。");
     mobile::write(path,entries,{},false,[&]{Shelf::backup(path);});
     mark(path,latest,address);
     Shelf::index(path,doc,entries,true);

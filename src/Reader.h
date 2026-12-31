@@ -42,6 +42,7 @@ class Reader final: public QObject{
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool high MEMBER high NOTIFY changed)
     Q_PROPERTY(QVariantList libraries MEMBER libraries NOTIFY shelfChanged)
+    Q_PROPERTY(QVariantMap updatePreview MEMBER updatePreview NOTIFY previewChanged)
     Q_PROPERTY(QVariantMap duplicateInfo MEMBER duplicateInfo NOTIFY shelfChanged)
     Q_PROPERTY(bool scanning MEMBER scanning NOTIFY shelfChanged)
     Q_PROPERTY(QString shelfError MEMBER shelfError NOTIFY shelfChanged)
@@ -54,6 +55,23 @@ class Reader final: public QObject{
     int revision=0,duplicateMode=0;
     QVariantMap duplicateInfo;
     std::shared_ptr<Duplicates> duplicates;
+    // Only the worker waits. It owns the verified snapshot and holds no
+    // file lock while the user reviews it. Shutdown interrupts the wait.
+    struct Decision { QSemaphore answered; bool accepted=false; };
+    std::shared_ptr<Decision> pendingDecision;
+    QVariantMap updatePreview;
+    bool reviewUpdate(QVariantMap info,bool batch){
+        auto reply=std::make_shared<Decision>();
+        auto thread=QThread::currentThread();
+        info.insert("batch",batch);
+        QMetaObject::invokeMethod(this,[this,info,reply,thread]{
+            if(worker!=thread||thread->isInterruptionRequested())return;
+            pendingDecision=reply;updatePreview=info;emit previewChanged();
+        },Qt::QueuedConnection);
+        while(!thread->isInterruptionRequested())
+            if(reply->answered.tryAcquire(1,150))return reply->accepted&&!thread->isInterruptionRequested();
+        return false;
+    }
     QThread *scanner=nullptr;
     Catalog &model;
     CardImages *provider;
@@ -456,6 +474,12 @@ public:
             scan(shelfQuery,archived);
         }catch(...){shelfError="未能保存书架设置，请检查可用空间。";emit shelfChanged();}
     }
+    Q_INVOKABLE void decideUpdate(bool accept){
+        if(!pendingDecision)return;
+        auto reply=std::move(pendingDecision);
+        updatePreview.clear();emit previewChanged();
+        reply->accepted=accept;reply->answered.release();
+    }
     Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetch);}
     void runBatch(const QVariantList &jobs,delta::Fetch fetch){
         if(testing||!accepted||editing||busy||jobs.isEmpty())return;
@@ -467,7 +491,7 @@ public:
                 const auto slot=job.value("slot").toString();
                 emit libraryProgress(slot,"正在检查…",false);
                 try{
-                    const auto result=delta::refresh(store,job,fetch);
+                    const auto result=delta::refresh(store,job,fetch,[this](QVariantMap info){return reviewUpdate(info,true);});
                     emit libraryProgress(slot,result.isEmpty()?QStringLiteral("已是最新"):result,!result.isEmpty());
                 }catch(const QString &why){emit libraryProgress(slot,why,false);}
                 catch(...){emit libraryProgress(slot,"检查失败，请重试",false);}
@@ -479,7 +503,7 @@ public:
         });
         worker->start(QThread::LowPriority);
     }
-    Q_INVOKABLE void stopUpdates(){if(worker&&busy)worker->requestInterruption();}
+    Q_INVOKABLE void stopUpdates(){if(worker&&busy){worker->requestInterruption();decideUpdate(false);}}
     Q_INVOKABLE void transferGames(QStringList ids,QString slot,bool move){
         if(testing||!canSaveAs()||busy||editing||ids.isEmpty()||ids.size()>50000){
             emit transferFinished(false,"请先打开书架内的游戏库并选择作品。");return;
@@ -542,7 +566,7 @@ private:
         auto data=std::make_shared<cards::Index>();auto issue=std::make_shared<QString>();
         auto raw=std::make_shared<QJsonObject>();
         auto latest=std::make_shared<QString>();
-        worker=QThread::create([path=selected,password,data,issue,raw,location,store=shelf,local,previous,
+        worker=QThread::create([this,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
                                 fork=separate&&!local&&server.isEmpty(),test=testing,server,login,digest,latest]{
             try{
                 QByteArray encrypted;
@@ -589,7 +613,16 @@ private:
                 if(!test&&!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
                 if(!test&&!local)store.identifyHome();
                 if(incremental){
-                    *latest=delta::merge(store.target(doc),*data,doc);
+                    const auto target=store.target(doc);
+                    const auto stamp=cardserver::stamp(target);
+                    QVariantMap info;
+                    encrypted.clear();
+                    *latest=delta::merge(target,*data,doc,&info);
+                    lock.unlock();
+                    if(!reviewUpdate(info,false))throw QStringLiteral("已取消更新，原库未改动。");
+                    if(!lock.tryLock(1000)||target!=store.target(doc)||cardserver::stamp(target)!=stamp
+                       ||delta::cleanBase(target)!=doc["base"].toString())
+                        throw QStringLiteral("预览期间游戏库已变化或正忙，请重新检查。");
                     doc=Shelf::document(*data);
                 }
                 Shelf::validate(doc,*data);
@@ -602,6 +635,15 @@ private:
                 }
                 if(!local)*location=store.target(doc);
                 const auto &dest=*location;
+                if(!incremental&&!server.isEmpty()&&!digest.isEmpty()&&QFileInfo(dest).isFile()){
+                    if(delta::cleanBase(dest)!=digest)throw QStringLiteral("本地版本已变化，请重新检查。");
+                    const auto stamp=cardserver::stamp(dest);
+                    const auto info=delta::fullPreview(dest,*data,doc);
+                    lock.unlock();
+                    if(!reviewUpdate(info,false))throw QStringLiteral("已取消更新，原库未改动。");
+                    if(!lock.tryLock(1000)||dest!=store.target(doc)||cardserver::stamp(dest)!=stamp)
+                        throw QStringLiteral("预览期间游戏库已变化或正忙，请重新检查。");
+                }
                 // Finish writing the replacement before rotating the one-deep backup.
                 const auto backup=[&]{Shelf::backup(dest);};
                 if(!server.isEmpty()&&QFileInfo(dest).isFile()){
@@ -648,6 +690,7 @@ private:
 signals:
     void changed();
     void imported();
+    void previewChanged();
     void shelfChanged();
     void libraryProgress(QString slot,QString text,bool updated);
     void updatesFinished();

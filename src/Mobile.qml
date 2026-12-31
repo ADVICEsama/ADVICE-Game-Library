@@ -211,6 +211,7 @@ Window {
         return true
     }
     function requestBack(){
+        if(updateDialog.active){reader.decideUpdate(false);return true}
         if(shelfLoader.item){shelfLoader.item.back();return true}
         if(sheetLoader.item&&!zoom&&!editor.item&&!reader.visible&&!(poster&&poster.opened)){
             sheetLoader.item.dismiss()
@@ -219,10 +220,11 @@ Window {
         return back()
     }
     onClosing:function(e){
+        if(updateDialog.active){reader.decideUpdate(false);e.accepted=false;return}
         if(!shelfLoader.item&&!editor.item&&reader.visible&&(!reader.accepted||reader.requiredPack))return
         if(!demoMode&&requestBack())e.accepted=false
     }
-    Shortcut {sequence:"Back";enabled:!!shelfLoader.item||!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.requestBack()}
+    Shortcut {sequence:"Back";enabled:updateDialog.active||!!shelfLoader.item||!!editor.item||picker.picking||root.panel>0||root.expanded||root.profile||reader.visible;onActivated:root.requestBack()}
     Shortcut {sequence:"Escape";onActivated:root.requestBack()}
     function copy(s){if(s){catalog.copy(s);toast.show("已复制到剪贴板")}}
     function setSize(i){scaleIndex=i;catalog.remember("scale",i);top();flow.reflow()}
@@ -500,6 +502,9 @@ Window {
     Connections {target:reader
         function onGameRequested(gameId){const row=catalog.locate(gameId);if(row>=0)root.show(row)}
     }
+    Loader {id:updateDialog;active:!!reader.updatePreview.ready;source:active?"UpdatePreview.qml":"";anchors.fill:parent
+        onLoaded:item.open()
+        onStatusChanged:if(status===Loader.Error)reader.decideUpdate(false)}
     Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml"}
     Connections {target:reader
         function onImported(){if(picker.picking)picker.cancel();poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}

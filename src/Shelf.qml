@@ -285,7 +285,7 @@ Basic.Popup {
                 Column {
                     visible:shelf.syncing;width:parent.width;spacing:10
                     Label {width:parent.width;wrapMode:Text.Wrap;lineHeight:1.3;color:root.dim
-                        text:hosts.count?"勾选联网游戏库，逐库检查。优先下载增量，缺少匹配版本时下载完整包。密码仅本次使用。":"暂无联网游戏库。返回书架，选择「导入 / 在线更新」，登录服务器并导入一次。"}
+                        text:hosts.count?"逐库预览并确认，可跳过。优先下载增量，缺少匹配版本时下载完整包。密码仅本次使用。":"暂无联网游戏库。返回书架，选择「导入 / 在线更新」，登录服务器并导入一次。"}
                     Repeater {
                         id:hosts;model:shelf.syncing?reader.libraries.filter(r=>!!r.server):[]
                         delegate:Rectangle {

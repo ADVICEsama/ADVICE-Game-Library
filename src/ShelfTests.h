@@ -13,7 +13,7 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
             QThread::msleep(2);
         }while(clock.elapsed()<minMs||reader.property("busy").toBool()||reader.property("scanning").toBool());
         const auto error=reader.property("message").toString();
-        if(!error.isEmpty())qWarning()<<error;
+        if(!error.isEmpty()&&!error.startsWith("已取消更新")&&!error.startsWith("预览期间"))qWarning()<<error;
         return error.isEmpty();
     };
     const auto rows=[&]{return reader.property("libraries").toList();};
@@ -83,6 +83,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!QMetaObject::invokeMethod(popup,"compareLibraries",Q_ARG(QVariant,QVariant(true)))||!pump()
            ||reader.property("duplicateInfo").toMap()["groups"].toInt()!=36||rows().first().toMap()["number"]!="42")return 275;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||rows().size()!=2)return 276;
+        QSettings(shelf.home+".ini",QSettings::IniFormat).setValue("consented",false);
+        reader.scanDuplicates(false);
+        if(!pump()||!rows().isEmpty()||reader.property("duplicateInfo").toMap()["skipped"].toInt()!=1)return 279;
+        QSettings(shelf.home+".ini",QSettings::IniFormat).setValue("consented",true);
         search->setProperty("text","#42");
         if(!pump(450)||rows().size()!=2||!win->grabWindow().save(prefix+"-search.png"))return 228;
         QElapsedTimer timer;timer.start();
@@ -175,8 +179,46 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(meta["changed"].toArray().size()!=2||payload.contains(primary)||payload.size()!=2)return 255;
         auto bad=meta;bad["result"]="invalid";
         try{delta::merge(local,payload,bad);return 256;}catch(const QString &){}
+        int seen=0;
+        bool valid=true;
+        const auto watch=QObject::connect(&reader,&Reader::previewChanged,win,[&]{
+            const auto info=reader.property("updatePreview").toMap();
+            if(!info.value("ready").toBool())return;
+            ++seen;
+            const auto sections=info.value("sections").toList();
+            if(sections.size()!=3)valid=false;
+            else if(seen<=3){
+                for(auto &part:sections)if(part.toMap().value("count").toInt()!=1)valid=false;
+                if(!info.value("incremental").toBool()||!info.value("consented").toBool())valid=false;
+            }else if(seen==4&&(!info.value("batch").toBool()||info.value("incremental").toBool()
+                    ||sections.last().toMap().value("count").toInt()!=24))valid=false;
+            else if(seen==5&&info.value("fields").toString()!="库资料")valid=false;
+            QTimer::singleShot(210,win,[&]{
+                QLockFile lock(shelf.home+".shelf.lock");
+                if(!lock.tryLock(0))valid=false;
+                else lock.unlock();
+                auto dialog=win->findChild<QObject*>("libraryUpdatePreview");
+                if(!dialog||!dialog->property("opened").toBool())valid=false;
+                if(seen==6){reader.decideUpdate(false);return;}
+                if(seen==1){
+                    if(!win->grabWindow().save(prefix+"-preview.png"))valid=false;
+                    reader.decideUpdate(false);return;
+                }
+                if(seen==2)QSettings(local+".ini",QSettings::IniFormat).setValue("modified",true);
+                auto confirm=win->findChild<QObject*>("applyUpdate");
+                if(!confirm||!QMetaObject::invokeMethod(confirm,"clicked")){valid=false;reader.decideUpdate(false);}
+            });
+        });
+        auto disconnectPreview=qScopeGuard([&]{QObject::disconnect(watch);});
+        const auto originalBytes=contents(local);
+        for(int trial=0;trial<2;++trial){
+            reader.testOpen(patch,secret);
+            if(pump()||!valid||seen!=trial+1||contents(local)!=originalBytes||QFileInfo(local+".previous").exists()
+               ||!reader.property("message").toString().startsWith(trial?"预览期间":"已取消更新"))return 277;
+        }
+        QSettings(local+".ini",QSettings::IniFormat).setValue("modified",false);
         reader.testOpen(patch,secret);
-        if(!pump()||Shelf::readLocal(local)!=updated||Shelf::readLocal(local+".previous")!=original
+        if(!pump()||!valid||seen!=3||Shelf::readLocal(local)!=updated||Shelf::readLocal(local+".previous")!=original
            ||delta::cleanBase(local)!=delta::sha(contents(secondFile))||catalog.locate("extra")<0)return 257;
         try{delta::merge(local,payload,meta);return 258;}catch(const QString &){}
         // Three separate addresses and credentials. Failed items must not stop
@@ -220,8 +262,17 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         });
         const bool ok=pump(100);
         QObject::disconnect(link);
-        if(!ok||applied!=2||requests!=4||progress!=10||count(one)!=24||count(two)!=24||count(three)!=0
+        if(!ok||!valid||seen!=5||applied!=2||requests!=4||progress!=10||count(one)!=24||count(two)!=24||count(three)!=0
             ||count(dest)!=39||Shelf::readLocal(local)!=next||Shelf::readLocal(local+".previous")!=updated)return 260;
+        int checked=0;
+        auto beforeSkip=contents(three);
+        reader.runBatch({task(three,"three"),task(two,"two")},[&](QString,QString,QString){
+            return ++checked==1?full:QByteArray{};
+        });
+        if(!pump()||seen!=6||!valid||checked!=2||contents(three)!=beforeSkip)return 278;
+        auto sizes=delta::describe(local,revised,revised,{primary},true).value("sections").toList();
+        if(sizes.at(1).toMap()["count"].toInt()!=1)return 280;
+        qInfo()<<"shelf reviewed updates"<<seen;
         reader.useLast();
         if(!pump(300)||!QMetaObject::invokeMethod(win,"openShelf",Q_ARG(QVariant,QVariant()))||!pump(360))return 261;
         popup=win->findChild<QObject*>("libraryShelf");
