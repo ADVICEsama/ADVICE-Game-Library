@@ -135,12 +135,16 @@ struct Shelf {
         }
         return {};
     }
+    static bool indexed(const QString &file,const QString &stamp){
+        QSettings meta(file+".ini",QSettings::IniFormat);
+        return meta.contains("library")&&meta.value("artVersion").toInt()==2&&meta.value("indexStamp").toString()==stamp
+            &&QFileInfo(file+".mini").isFile()&&QFileInfo(file+".find").isFile();
+    }
     static void index(const QString &file,const QJsonObject &doc,const cards::Index &files,bool updated){
+        const auto stamp=cardserver::stamp(file);
+        if(!updated&&indexed(file,stamp))return;
         QSettings meta(file+".ini",QSettings::IniFormat);
         meta.setValue("library",identity(doc));
-        const auto stamp=cardserver::stamp(file);
-        if(!updated&&meta.value("artVersion").toInt()==2&&meta.value("indexStamp").toString()==stamp&&QFileInfo(file+".mini").isFile()
-           &&QFileInfo(file+".find").isFile())return;
         meta.remove("indexStamp");
         auto p=doc["profile"].toObject();
         const auto games=doc["games"].toArray();

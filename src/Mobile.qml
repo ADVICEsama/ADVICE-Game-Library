@@ -505,7 +505,8 @@ Window {
     Loader {id:updateDialog;active:!!reader.updatePreview.ready;source:active?"UpdatePreview.qml":"";anchors.fill:parent
         onLoaded:item.open()
         onStatusChanged:if(status===Loader.Error)reader.decideUpdate(false)}
-    Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml"}
+    SwitchStatus {}
+    Loader {active:reader.visible&&!reader.restoring;anchors.fill:parent;z:9999;source:"Welcome.qml"}
     Connections {target:reader
         function onImported(){if(picker.picking)picker.cancel();poster.close();root.panel=0;root.profile=false;root.zoom=false;root.opened=-1;root.game={};root.tab=0;root.sort=8;root.reset()}
     }

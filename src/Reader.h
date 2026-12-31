@@ -83,6 +83,7 @@ class Reader final: public QObject{
     QTimer poll;
     QThread *worker=nullptr;
     QJsonObject document;
+    std::shared_ptr<Catalog::Prepared> previousRows;
     bool editing=false,choosing=false,publicFile=false,choosingArt=false;
     QString openedPath;
     QString pendingExport;
@@ -632,8 +633,12 @@ private:
         const auto imageBase="image://cards/"+Shelf::fresh()+"/";
         // Unlocking a legacy cache with a password rewrites its local envelope.
         // Only a read-only cache switch can compare the same stamp across the whole load.
-        auto prepared=local&&!previous&&!testing&&password.isEmpty()?std::make_shared<Catalog::Prepared>():nullptr;
-        worker=QThread::create([this,imageBase,prepared,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
+        std::shared_ptr<Catalog::Prepared> prepared;
+        if(local&&!previous&&!testing&&password.isEmpty())
+            prepared=previousRows?std::move(previousRows):std::make_shared<Catalog::Prepared>();
+        struct Opening {QString title,stamp;};
+        auto labels=std::make_shared<Opening>();
+        worker=QThread::create([this,imageBase,prepared,labels,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
                                 fork=separate&&!local&&server.isEmpty(),test=testing,server,login,digest,latest]{
             try{
                 const auto openedStamp=prepared?cardserver::stamp(path):QString();
@@ -678,7 +683,8 @@ private:
                     throw QStringLiteral("增量包只能更新已有游戏库，请关闭「作为独立库」或选择完整包。");
                 if(!test&&!QDir().mkpath(QFileInfo(store.home).absolutePath()))throw QStringLiteral("无法创建本地游戏库。");
                 QLockFile lock(store.home+".shelf.lock");
-                if(!test&&!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
+                const bool indexed=prepared&&Shelf::indexed(path,openedStamp);
+                if(!test&&!indexed&&!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
                 if(prepared&&cardserver::stamp(path)!=openedStamp)
                     throw QStringLiteral("打开期间游戏库已更新，请重新打开。");
                 if(!test&&!local)store.identifyHome();
@@ -733,17 +739,19 @@ private:
                     if(!out.commit())throw QStringLiteral("无法保存游戏库，原库未改动。");
                 }
                 if(!local||previous)delta::mark(dest,newIdentity?QString():*latest,server);
-                Shelf::index(dest,doc,*data,!local||previous);
+                if(!indexed)Shelf::index(dest,doc,*data,!local||previous);
                 if(prepared){
-                    lock.unlock();
+                    if(lock.isLocked())lock.unlock();
                     encrypted.clear();
-                    data->remove("data/games.js");
-                    Catalog::prepare(*prepared,imageBase,doc,false);
+                    Catalog::prepareSwitch(*prepared,imageBase,doc,data->take("data/games.js"));
+                    labels->stamp=openedStamp;
+                    labels->title=QJsonDocument::fromJson(Shelf::readIndex(dest+".labels")).object().value("title").toString();
                     if(cardserver::stamp(path)!=openedStamp)throw QStringLiteral("打开期间游戏库已更新，请重新打开。");
+                    store.activate(dest);
                 }
             }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
         });
-        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,location,local,previous,prepared,imageBase]{
+        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,location,local,previous,prepared,imageBase,labels]{
             worker->deleteLater();worker=nullptr;busy=false;message=*issue;
             if(restoring&&!message.isEmpty())file="本地卡片包";
             restoring=false;
@@ -758,7 +766,16 @@ private:
                 {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}
                 model.parseDocument(imageBase,document,false,prepared.get());
                 unlocked=true;separate=false;accepted=model.noticeAccepted();visible=!accepted;selected.clear();file.clear();message.clear();
-                rememberActive();emit imported();if(accepted)focusGame();
+                if(prepared){
+                    if(!prepared->key.isEmpty())previousRows=prepared;
+                    loadedStamp=labels->stamp;
+                    localTitle=labels->title;
+                    QSettings meta(cache+".ini",QSettings::IniFormat);
+                    if(meta.value("consented").toBool()!=accepted)meta.setValue("consented",accepted);
+                    if(meta.value("archived").toBool())meta.setValue("archived",false);
+                    serverAddress=meta.value("server").toString();
+                }else rememberActive();
+                emit imported();if(accepted)focusGame();
             }
             emit changed();
         });

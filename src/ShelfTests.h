@@ -126,6 +126,36 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!pump()||!catalog.tile(catalog.locate("G0"))["favorite"].toBool()||!catalog.property("history").toStringList().contains("海岸"))return 230;
         qInfo()<<"shelf-switch-ms"<<timer.restart();
         if(win->property("opened").toInt()!=catalog.locate("G0"))return 239;
+        if(app.arguments().contains("--qa-switch")){
+            // Opt-in latency probe. Exercise the actual viewer and event loop, not just JSON parsing.
+            const auto smallSlot=shelf.slot(shelf.target(b));
+            for(int i=0;i<24;++i){
+                if(!pump(90))return 309;
+                QElapsedTimer watch;watch.start();
+                reader.switchLibrary(i%2?QStringLiteral("home"):smallSlot,{},false);
+                const auto caller=watch.nsecsElapsed();
+                auto longest=caller;
+                while(reader.property("busy").toBool()){
+                    const auto start=watch.nsecsElapsed();
+                    app.processEvents();
+                    longest=qMax(longest,watch.nsecsElapsed()-start);
+                    if(watch.elapsed()>10000)return 310;
+                    QThread::msleep(2);
+                }
+                if(!reader.property("message").toString().isEmpty()||catalog.librarySize()!=(i%2?2200:36)
+                   ||catalog.tile(catalog.locate("G0"))["favorite"].toBool()!=bool(i%2)
+                   ||catalog.property("history").toStringList().contains("海岸")!=bool(i%2))return 311;
+                qInfo()<<"switch-probe"<<catalog.librarySize()<<watch.elapsed()<<caller/1000000<<longest/1000000;
+            }
+            auto changed=b;
+            auto games=changed["games"].toArray();
+            auto item=games.first().toObject();item["name"]="新版作品";
+            games.replace(0,item);changed["games"]=games;
+            mobile::write(shelf.path(smallSlot),{{"data/games.js",mobile::payload(changed)}},{},false);
+            reader.switchLibrary(smallSlot,{},false);
+            if(!pump()||catalog.tile(catalog.locate("G0"))["name"]!="新版作品")return 312;
+            return 0;
+        }
         auto change=pack("海港第二版","海港来信",64);
         change["libraryId"]=a["libraryId"];
         if(!importSample(change)||shelf.files().size()!=2||catalog.librarySize()!=64||!QFileInfo(shelf.home+".previous").isFile())return 231;

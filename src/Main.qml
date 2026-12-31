@@ -43,7 +43,8 @@ Window {
     Loader {id:updateDialog;active:!!reader.updatePreview.ready;source:active?"UpdatePreview.qml":"";anchors.fill:parent
         onLoaded:item.open()
         onStatusChanged:if(status===Loader.Error)reader.decideUpdate(false)}
-    Loader {active:reader.visible;anchors.fill:parent;z:9999;source:"Welcome.qml";focus:active}
+    SwitchStatus {}
+    Loader {active:reader.visible&&!reader.restoring;anchors.fill:parent;z:9999;source:"Welcome.qml";focus:active}
     property bool returningHome:false
     component WindowButtons: Row {
         spacing:6

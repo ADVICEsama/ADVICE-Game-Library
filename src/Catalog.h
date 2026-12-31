@@ -55,6 +55,7 @@ class Catalog final : public QAbstractListModel {
     QList<int> groupOf,counts;
     QHash<QString,QList<int>> lookup;
     QString filterText,siteDir,lookupInfo,missing;
+    QByteArray rowKey;
     bool hiddenMatches=false;
     bool mobileLayout=false;
     int perPage=24;
@@ -292,11 +293,30 @@ public:
         return parseDocument(site,doc,demo);
     }
     struct Prepared {
+        QByteArray key;
+        QString base;
         QVector<Game> games;
         QVariantList groups;
         QList<int> groupOf;
         QHash<QString,QList<int>> lookup;
     };
+    // Retain at most one small index. No cover data, local keys or user history.
+    // Only reuse it after unpacking and validating the requested package again.
+    static void prepareSwitch(Prepared &out,const QString &base,const QJsonObject &doc,const QByteArray &payload){
+        const auto key=doc["games"].toArray().size()<=3000&&payload.size()<=2*1024*1024
+            ?QCryptographicHash::hash(payload,QCryptographicHash::Sha256):QByteArray();
+        if(!key.isEmpty()&&out.key==key){
+            // New URLs prevent a stale cover when only image bytes have changed.
+            for(auto &g:out.games){
+                if(!g.thumb.isEmpty())g.thumb.replace(0,out.base.size(),base);
+                if(!g.full.isEmpty())g.full.replace(0,out.base.size(),base);
+            }
+        }else{
+            out=Prepared{};
+            prepare(out,base,doc,false);
+        }
+        out.key=key;
+    }
     bool parseDocument(const QString &site,const QJsonObject &doc,bool demo,Prepared *prepared=nullptr){
         if(!doc["games"].isArray())return false;
         if(site.startsWith("image://cards/")){
@@ -326,6 +346,7 @@ public:
             recents=prefs.value(recordPrefix+"recent").toStringList();
             history=prefs.value(recordPrefix+"history").toStringList();
         }
+        if(prepared)prepared->base=siteDir;
         siteDir=site;drives=storage::normalize(doc["drives"].toObject(),false).toVariantMap();
         drives["shareLogo"]=raw["shareLogo"].toString().left(700000);
         canOnline=doc["onlineCovers"].toBool();
@@ -337,6 +358,7 @@ public:
             prepared=&local;
         }
         selected.clear();ranked=false;
+        rowKey.swap(prepared->key);
         games.swap(prepared->games);groups.swap(prepared->groups);
         groupOf.swap(prepared->groupOf);lookup.swap(prepared->lookup);
         apply();freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
