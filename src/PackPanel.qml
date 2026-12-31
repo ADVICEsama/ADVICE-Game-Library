@@ -12,7 +12,7 @@ Basic.Popup {
     readonly property int margin:wide?27:20
     readonly property int fieldHeight:compact?44:48
     readonly property int sidebar:wide?180:0
-    readonly property int gap:wide?(compact?9:manager?13:12):(compact?15:22)
+    readonly property int gap:manager&&!managing&&!plainExport?(compact?4:9):wide?(compact?9:manager?13:12):(compact?15:22)
     readonly property bool dark:manager?root.dark:catalog.dark
     readonly property color accent:dark?root.yellow:root.ink
     readonly property color input:dark?"#191d1f":"white"
@@ -395,7 +395,6 @@ Basic.Popup {
                                         text:pack.deltaBase?pack.deltaBase.split("/").pop():"选择上一版";color:root.dim}
                                 }
                             }
-                            Hint {visible:!!pack.deltaBase;text:"同时保留完整包。两版须同库、同密码。"}
                         }
                         Toggle {title:"密码保护";value:!pack.plainExport;onClicked:{pack.plainExport=!pack.plainExport;if(pack.plainExport)pack.saveCopy=true}}
                     }
@@ -461,6 +460,7 @@ Basic.Popup {
                     maximumLineCount:3;elide:Text.ElideRight
                     text:pack.working?"正在处理卡片包…":pack.finished?"":pack.failure?pack.failure:
                          pack.publicOutput?"免密包可被任何持有者读取，需新版软件打开。":
+                         pack.manager&&!pack.managing&&pack.deltaBase?"同库同密码 · 另存完整包和增量包，保留上一版。":
                          pack.manager&&!pack.managing?(pack.saveCopy?"重名时自动添加时间，保留原文件。":"同一天再次导出会替换同名文件。"):
                          pack.keyboard||pack.wide||pack.managing&&!packFiles.name?"":"下一步选择文件名和保存位置"
                 }
