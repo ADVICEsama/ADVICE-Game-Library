@@ -72,6 +72,17 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(shelf.browse({},false,bPath).last().toMap()["image"].toString()!=chosen)return 269;
         reader.configure(Shelf::identity(b),false,false,{},{},{},QString());
         if(!pump()||!rows().last().toMap()["image"].toString().isEmpty())return 270;
+        if(Duplicates::key("  Ｄemo　 １ ")!=Duplicates::key("demo 1"))return 271;
+        QElapsedTimer compare;compare.start();
+        if(!QMetaObject::invokeMethod(popup,"compareLibraries",Q_ARG(QVariant,QVariant(false)))||!pump()
+           ||reader.property("duplicateInfo").toMap()["groups"].toInt()!=35||rows().size()!=60)return 272;
+        qInfo()<<"shelf-duplicates-ms"<<compare.elapsed();
+        if(!pump(200)||!win->grabWindow().save(prefix+"-duplicates.png"))return 273;
+        reader.duplicatePage(1);
+        if(rows().size()!=10||rows().first().toMap()["group"].toInt()!=31)return 274;
+        if(!QMetaObject::invokeMethod(popup,"compareLibraries",Q_ARG(QVariant,QVariant(true)))||!pump()
+           ||reader.property("duplicateInfo").toMap()["groups"].toInt()!=36||rows().first().toMap()["number"]!="42")return 275;
+        if(!QMetaObject::invokeMethod(popup,"back")||!pump()||rows().size()!=2)return 276;
         search->setProperty("text","#42");
         if(!pump(450)||rows().size()!=2||!win->grabWindow().save(prefix+"-search.png"))return 228;
         QElapsedTimer timer;timer.start();

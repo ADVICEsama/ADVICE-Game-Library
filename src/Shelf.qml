@@ -19,6 +19,13 @@ Basic.Popup {
     closePolicy:Basic.Popup.NoAutoClose
     background:Rectangle {color:root.sheet}
     Basic.Overlay.modal:Rectangle {color:"#97111215"}
+    readonly property bool comparing:mode==="duplicates"
+    readonly property var report:reader.duplicateInfo||({})
+    property bool byNumber:false
+    function compareLibraries(number){
+        Qt.inputMethod.hide();delay.stop();byNumber=number;mode="duplicates"
+        reader.scanDuplicates(number);books.positionViewAtBeginning()
+    }
     function refresh(){reader.scan(search.text,hiddenList)}
     property var selectedIds:[]
     readonly property bool transferring:selectedIds.length>0
@@ -68,6 +75,7 @@ Basic.Popup {
     function back(){
         if(reader.busy)return
         if(finished){close();return}
+        if(comparing){mode="list";refresh();books.positionViewAtBeginning();return}
         if(mode==="restore"){mode="edit";return}
         if(mode!=="list"){mode="list";problem="";Qt.inputMethod.hide();return}
         close()
@@ -151,7 +159,7 @@ Basic.Popup {
             Rectangle {x:shelf.pad;y:parent.height*.5-height*.5;width:5;height:shelf.small?24:38;color:root.yellow;rotation:9}
             Column {x:shelf.pad+17;anchors.verticalCenter:parent.verticalCenter;spacing:3
                 Label {font.pixelSize:shelf.small?19:23;font.bold:true;color:"#f5f6ee"
-                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",sync:"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
+                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",duplicates:"跨库查重",sync:"多库更新",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
                 Label {visible:!shelf.small;text:"L I B R A R Y   /   0 5 . 1";font.pixelSize:10;color:"#b7c0c1";font.bold:true}
             }
             Image {visible:!shelf.small&&shelf.width>345;anchors.right:exit.left;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter
@@ -164,29 +172,42 @@ Basic.Popup {
             }
         }
         Item {
-            anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x;visible:shelf.mode==="list"
+            anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x;visible:shelf.mode==="list"||shelf.comparing
             Row {
-                id:filter;visible:!shelf.transferring;y:shelf.small?8:16;width:parent.width;spacing:8
+                id:filter;visible:!shelf.transferring&&!shelf.comparing;height:46;y:shelf.small?8:16;width:parent.width;spacing:8
                 Field {
-                    id:search;objectName:"shelfSearch";width:parent.width-archive.width-8-(checkAll.visible?checkAll.width+8:0);maximumLength:90;leftPadding:38;rightPadding:text?40:8
+                    id:search;objectName:"shelfSearch";width:parent.width-archive.width-8;maximumLength:90;leftPadding:38;rightPadding:text?40:8
                     placeholderText:shelf.slim?"库名、游戏、#编号":"搜索全部游戏库的作品、别名、标签或 #编号"
                     onTextChanged:if(shelf.visible)delay.restart()
                     onAccepted:{delay.stop();shelf.refresh();Qt.inputMethod.hide()}
                     Glyph {x:11;anchors.verticalCenter:parent.verticalCenter;symbol:"search";width:18;ink:root.dim}
                     Command {visible:!!search.text;anchors.right:parent.right;symbol:"close";hint:"清空";flat:true;width:42;height:46;onClicked:search.clear()}
                 }
-                Command {id:checkAll;visible:!shelf.hiddenList&&!search.text;enabled:!reader.scanning&&!delay.running
-                    symbol:"packSwap";title:shelf.slim?"更新":"多库更新";width:shelf.slim?68:112;gap:4;height:46;hint:"多库更新"
-                    onClicked:shelf.beginSync()}
                 Command {id:archive;symbol:"packBox";height:46;title:shelf.slim?"":shelf.hiddenList?"返回书架":"已收起"
                     hint:shelf.hiddenList?"返回书架":"已收起";width:shelf.slim?48:114;selected:shelf.hiddenList
                     onClicked:{shelf.hiddenList=!shelf.hiddenList;search.clear();delay.stop();shelf.refresh()}}
             }
+            Row {
+                visible:shelf.comparing;y:filter.y;width:parent.width;spacing:6
+                Command {width:(parent.width-6)/2;height:46;symbol:"search";selected:!shelf.byNumber;title:"同名作品";onClicked:shelf.compareLibraries(false)}
+                Command {width:(parent.width-6)/2;height:46;symbol:"copy";selected:shelf.byNumber;title:"相同编号";onClicked:shelf.compareLibraries(true)}
+            }
+            Row {
+                id:tools;anchors.right:parent.right;anchors.verticalCenter:status.verticalCenter;spacing:6
+                visible:!shelf.hiddenList&&!search.text&&!shelf.transferring&&!shelf.comparing
+                enabled:!reader.scanning&&!delay.running
+                Command {symbol:"copy";title:shelf.slim?"查重":"跨库查重";width:shelf.slim?76:110;gap:5;height:46;onClicked:shelf.compareLibraries(false)}
+                Command {symbol:"packSwap";title:shelf.slim?"更新":"多库更新";width:shelf.slim?76:110;gap:5;height:46;onClicked:shelf.beginSync()}
+            }
             Label {visible:shelf.transferring;width:parent.width;anchors.top:filter.top;height:46;font.bold:true
                 text:"已选 "+shelf.selectedIds.length+" 部  /  "+(reader.localTitle||catalog.profile.title)}
             Timer {id:delay;interval:220;onTriggered:shelf.refresh()}
-            Label {id:status;anchors.top:filter.bottom;width:parent.width;height:shelf.small?27:38;color:root.dim;font.pixelSize:13
-                text:shelf.transferring?"请选择已打开过的其他游戏库。":reader.scanning||delay.running?"正在查找…":search.text?"匹配 "+books.count+" 项 · 每库最多显示 30 部":
+            Label {id:status;anchors.top:filter.bottom;width:parent.width-(tools.visible?tools.width+5:0)
+                height:tools.visible?62:shelf.comparing?54:shelf.small?27:38;color:root.dim;font.pixelSize:13
+                text:shelf.comparing?(reader.scanning?"正在比对本机索引…":
+                    (shelf.report.scanned||0)+" 个库  ·  "+(shelf.report.groups||0)+" 组  /  "+(shelf.report.total||0)+" 条"+(shelf.report.skipped?"  ·  跳过 "+shelf.report.skipped+" 库":"")+"\n"+
+                    (shelf.byNumber?"同号可能是不同作品，点按查看详情":"忽略大小写及全半角差异，点按查看详情")):
+                    shelf.transferring?"请选择已打开过的其他游戏库。":reader.scanning||delay.running?"正在查找…":search.text?"匹配 "+books.count+" 项 · 每库最多显示 30 部":
                     (shelf.hiddenList?"已收起  ":"本机游戏库  ")+books.count}
             ListView {
                 id:books;objectName:"shelfList"
@@ -202,7 +223,8 @@ Basic.Popup {
                     width:books.width-6;height:hit?72:shelf.slim?98:108
                     color:openBook.hovered||openBook.down?root.hover:catalog.dark?"#2d3234":"#e9ebe5"
                     border.color:openBook.visualFocus?root.ink:row.active&&!hit?root.dim:root.line
-                    Rectangle {visible:tile.row.active&&!tile.hit;x:1;y:1;width:4;height:parent.height-2;color:root.yellow}
+                    Rectangle {visible:!!tile.row.group;x:1;y:1;width:3;height:parent.height-2;color:tile.row.group%2?root.yellow:"#00cde9"}
+                    Rectangle {visible:!!tile.row.active&&!tile.hit;x:1;y:1;width:4;height:parent.height-2;color:root.yellow}
                     Basic.AbstractButton {
                         id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit||shelf.transferring?0:50
                         text:tile.hit?tile.row.game:tile.row.title
@@ -242,7 +264,7 @@ Basic.Popup {
                             Label {text:tile.hit?tile.row.game:tile.row.title;width:parent.width-(badge.visible?41:0);font.bold:true;font.pixelSize:shelf.slim?16:18;height:22}
                         }
                         Label {width:parent.width;color:root.dim;font.pixelSize:13
-                            text:tile.hit?tile.row.title:(tile.row.count<0?"待打开":tile.row.count+" 部")+"  /  "+(shelf.slim&&tile.row.keeper?tile.row.keeper:tile.row.date+(!shelf.slim&&tile.row.keeper?"   ·   "+tile.row.keeper:""))}
+                            text:tile.hit?(tile.row.group?"第 "+tile.row.group+" 组   /   ":"")+tile.row.title:(tile.row.count<0?"待打开":tile.row.count+" 部")+"  /  "+(shelf.slim&&tile.row.keeper?tile.row.keeper:tile.row.date+(!shelf.slim&&tile.row.keeper?"   ·   "+tile.row.keeper:""))}
                         Label {width:parent.width;font.pixelSize:13;color:root.dim;visible:!tile.hit&&!!text;text:tile.row.about||""}
                     }
                     Command {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;visible:!tile.hit&&!shelf.transferring
@@ -251,12 +273,12 @@ Basic.Popup {
                 }
                 Label {anchors.centerIn:parent;width:parent.width-12;wrapMode:Text.Wrap;color:root.dim;horizontalAlignment:Text.AlignHCenter
                     visible:books.count===0&&!reader.scanning&&!delay.running
-                    text:shelf.transferring?"没有可用的目标库。请先在书架导入或打开另一个库。":search.text?"没有匹配结果，试试其他名称或编号。":shelf.hiddenList?"没有收起的游戏库。":"书架还是空的，导入一个 .mmcards 开始吧。"}
+                    text:shelf.comparing?(shelf.report.scanned<2?"至少需要两个已打开、未收起的游戏库。":"没有找到跨库重复项。") :shelf.transferring?"没有可用的目标库。请先在书架导入或打开另一个库。":search.text?"没有匹配结果，试试其他名称或编号。":shelf.hiddenList?"没有收起的游戏库。":"书架还是空的，导入一个 .mmcards 开始吧。"}
             }
         }
         Flickable {
             id:details;anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x
-            visible:shelf.mode!=="list";enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
+            visible:shelf.mode!=="list"&&!shelf.comparing;enabled:!reader.busy||shelf.syncing;contentHeight:form.height+32;clip:true;boundsBehavior:Flickable.StopAtBounds
             Basic.ScrollBar.vertical:Basic.ScrollBar {}
             onVisibleChanged:contentY=0
             Column {id:form;width:parent.width-8;y:16;spacing:10
@@ -364,7 +386,14 @@ Basic.Popup {
         Item {
             id:footer;width:parent.width;height:shelf.small?60:80;anchors.bottom:parent.bottom
             Rectangle {width:parent.width;height:1;color:root.line}
-            Row {anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-x*2;spacing:10;enabled:!reader.busy||shelf.syncing
+            Row {visible:shelf.comparing;anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-2*x;spacing:6
+                Command {height:48;width:84;symbol:"prev";title:"返回";onClicked:shelf.back()}
+                Item {width:parent.width-84-96-18;height:48
+                    Label {anchors.centerIn:parent;text:shelf.report.pages?(shelf.report.page+1)+"   /   "+shelf.report.pages:"…";font.bold:true}}
+                Command {height:48;width:48;symbol:"prev";hint:"上一页";enabled:shelf.report.page>0;onClicked:{reader.duplicatePage(shelf.report.page-1);books.positionViewAtBeginning()}}
+                Command {height:48;width:48;symbol:"chevronR";hint:"下一页";enabled:shelf.report.page+1<shelf.report.pages;onClicked:{reader.duplicatePage(shelf.report.page+1);books.positionViewAtBeginning()}}
+            }
+            Row {visible:!shelf.comparing;anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-x*2;spacing:10;enabled:!reader.busy||shelf.syncing
                 Command {visible:!shelf.finished&&(shelf.mode!=="list"||shelf.mobile)&&!(shelf.transferring&&shelf.mode==="list");symbol:shelf.mode==="list"?"plus":"prev";enabled:!shelf.stopping;title:shelf.syncing&&reader.busy?(shelf.stopping?"停止中":"停止后续"):shelf.mode==="list"?"新建库":"返回"
                     width:Math.min(142,parent.width*.36);height:48;onClicked:{if(shelf.syncing&&reader.busy){shelf.stopping=true;reader.stopUpdates();return}if(shelf.mode!=="list"){shelf.back();return}
                         titleField.clear();shelf.mode="create";shelf.problem="";titleField.forceActiveFocus()}}

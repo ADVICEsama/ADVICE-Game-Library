@@ -5,6 +5,7 @@
 #include "MobileCards.h"
 #include "Transfer.h"
 #include "Delta.h"
+#include "Duplicates.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -41,6 +42,7 @@ class Reader final: public QObject{
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool high MEMBER high NOTIFY changed)
     Q_PROPERTY(QVariantList libraries MEMBER libraries NOTIFY shelfChanged)
+    Q_PROPERTY(QVariantMap duplicateInfo MEMBER duplicateInfo NOTIFY shelfChanged)
     Q_PROPERTY(bool scanning MEMBER scanning NOTIFY shelfChanged)
     Q_PROPERTY(QString shelfError MEMBER shelfError NOTIFY shelfChanged)
     Q_PROPERTY(bool separate MEMBER separate NOTIFY changed)
@@ -49,7 +51,9 @@ class Reader final: public QObject{
     QVariantList libraries;
     QString shelfError,localTitle,shelfQuery,jumpTarget,localSource,restoreTo;
     bool scanning=false,archived=false,separate=false;
-    int revision=0;
+    int revision=0,duplicateMode=0;
+    QVariantMap duplicateInfo;
+    std::shared_ptr<Duplicates> duplicates;
     QThread *scanner=nullptr;
     Catalog &model;
     CardImages *provider;
@@ -360,18 +364,31 @@ private:
     void startScan(){
         const int ticket=revision;
         auto result=std::make_shared<QVariantList>();
-        scanner=QThread::create([store=shelf,query=shelfQuery,hidden=archived,current=unlocked?cache:QString(),result]{
+        auto report=duplicateMode?std::make_shared<Duplicates>():nullptr;
+        scanner=QThread::create([store=shelf,query=shelfQuery,hidden=archived,current=unlocked?cache:QString(),result,report,mode=duplicateMode]{
+            if(report){report->check(store,mode==2);return;}
             try{*result=store.browse(query,hidden,current);}catch(...){}
         });
-        connect(scanner,&QThread::finished,this,[this,result,ticket]{
+        connect(scanner,&QThread::finished,this,[this,result,ticket,report]{
             scanner->deleteLater();scanner=nullptr;
             if(ticket!=revision){if(scanning)startScan();return;}
-            scanning=false;libraries=*result;emit shelfChanged();
+            scanning=false;
+            if(report){duplicates=report;duplicatePage(0);return;}
+            libraries=*result;emit shelfChanged();
         });
         scanner->start(QThread::LowPriority);
     }
 public:
-    Q_INVOKABLE void scan(QString query,bool hidden){
+    Q_INVOKABLE void duplicatePage(int index){
+        if(!duplicates||scanning)return;
+        duplicateInfo=duplicates->page(index,libraries);
+        emit shelfChanged();
+    }
+    Q_INVOKABLE void scanDuplicates(bool byNumber){requestScan({},false,byNumber?2:1);}
+    Q_INVOKABLE void scan(QString query,bool hidden){requestScan(query,hidden,0);}
+    void requestScan(QString query,bool hidden,int mode){
+        if(mode||duplicateMode)libraries.clear();
+        duplicates.reset();duplicateInfo.clear();duplicateMode=mode;
         if(testing)return;
         shelfQuery=query.trimmed().left(90);archived=hidden;++revision;
         scanning=true;shelfError.clear();emit shelfChanged();
@@ -379,7 +396,7 @@ public:
         startScan();
     }
     Q_INVOKABLE void closeShelf(){
-        ++revision;scanning=false;
+        ++revision;scanning=false;duplicateMode=0;duplicates.reset();duplicateInfo.clear();
         if(scanner)scanner->requestInterruption();
         libraries.clear();shelfQuery.clear();emit shelfChanged();
     }
