@@ -205,6 +205,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         auto restricted=delta::describe(local,sample,hidden,{},true);
         if(restricted.value("consented").toBool()||restricted.value("_review").value<delta::ReviewPtr>())return 296;
         paged.reset();
+        // Simulate a second writer briefly holding the shelf after confirmation.
+        QLockFile competing(shelf.home+".shelf.lock");
+        QTimer release;release.setSingleShot(true);
+        QObject::connect(&release,&QTimer::timeout,&release,[&]{competing.unlock();});
         int seen=0;
         bool valid=true;
         const auto watch=QObject::connect(&reader,&Reader::previewChanged,win,[&]{
@@ -245,6 +249,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
                     return;
                 }
                 if(seen==2)QSettings(local+".ini",QSettings::IniFormat).setValue("modified",true);
+                if(seen==5){
+                    if(!competing.tryLock(0))valid=false;
+                    else release.start(1300);
+                }
                 auto confirm=win->findChild<QObject*>("applyUpdate");
                 if(!confirm||!QMetaObject::invokeMethod(confirm,"clicked")){valid=false;reader.decideUpdate(false);}
             });
@@ -310,6 +318,17 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
             qWarning()<<"batch verification"<<ok<<valid<<seen<<applied<<requests<<progress<<count(one)<<count(two)<<count(three)<<count(dest);
             return 260;
         }
+        if(release.isActive())return 306;
+        // A 204 response must not acknowledge a different endpoint or edited base.
+        try{
+            delta::refresh(shelf,task(two,"two"),[&](QString,QString,QString){
+                QSettings(two+".ini",QSettings::IniFormat).setValue("server",server+"moved");
+                return QByteArray{};
+            },[](QVariantMap){return false;});
+            return 307;
+        }catch(const QString &reason){if(!reason.contains("地址有变化"))return 308;}
+        QSettings(two+".ini",QSettings::IniFormat).setValue("server",server+"two");
+        qInfo()<<"shelf lock recovery and stale response checked";
         int checked=0;
         auto beforeSkip=contents(three);
         reader.runBatch({task(three,"three"),task(two,"two")},[&](QString,QString,QString){

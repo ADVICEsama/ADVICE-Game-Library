@@ -205,25 +205,48 @@ inline QVariantMap fullPreview(const QString &path,const cards::Index &entries,c
     return describe(path,prev,doc,media,false);
 }
 using ReviewCallback=std::function<bool(QVariantMap)>;
+// Worker only. Do not repeat logins, downloads or writes during contention.
+inline void waitForShelf(QLockFile &lock){
+    QDeadlineTimer deadline(3200);
+    int delay=40;
+    while(!QThread::currentThread()->isInterruptionRequested()){
+        if(lock.tryLock(0))return;
+        if(lock.error()!=QLockFile::LockFailedError)
+            throw QStringLiteral("无法锁定书架，请检查本地目录的写入权限。");
+        if(deadline.hasExpired())throw QStringLiteral("书架仍被占用，本库未更新，请稍后重试。");
+        QThread::msleep(delay);
+        delay=qMin(160,delay*2);
+    }
+    throw QStringLiteral("已停止检查。");
+}
 inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const ReviewCallback &review){
     const auto path=shelf.path(job.value("slot").toString());
     const auto address=cardserver::baseAddress(job.value("server").toString());
     const auto login=job.value("login").toString(),password=job.value("password").toString();
     if(path.isEmpty()||login.isEmpty()||login.size()>128||password.size()<4||password.size()>128)
         throw QStringLiteral("请填写访问密码和卡片口令。");
+    QLockFile lock(shelf.home+".shelf.lock");
+    waitForShelf(lock);
     QSettings meta(path+".ini",QSettings::IniFormat);
     const auto expected=cleanBase(path);
     if(expected.isEmpty())throw QStringLiteral("本库已修改或缺少版本信息，已跳过。");
     const auto library=meta.value("library").toString();
     auto check=[&]{
         meta.sync();
+        if(meta.status()!=QSettings::NoError)throw QStringLiteral("无法读取本库的版本信息，请检查本地文件。");
+        if(QThread::currentThread()->isInterruptionRequested())throw QStringLiteral("已停止检查。");
         if(!Shelf::uuid(library)||meta.value("library").toString()!=library||meta.value("archived").toBool()
            ||meta.value("server").toString()!=address||cleanBase(path)!=expected)
             throw QStringLiteral("库或地址有变化，请重新打开书架。");
     };
     check();
+    lock.unlock();
     auto bytes=fetch(address,login,expected);
-    if(bytes.isEmpty())return {};
+    if(bytes.isEmpty()){
+        waitForShelf(lock);
+        check();
+        return {};
+    }
     cards::ensure(bytes.startsWith("MMCARDS1"));
     auto entries=cards::unpack(bytes,password);
     auto doc=Shelf::document(entries);
@@ -231,8 +254,7 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     const bool patch=doc.contains("shelfDelta");
     auto latest=patch?QString():sha(bytes);
     bytes.clear();
-    QLockFile lock(shelf.home+".shelf.lock");
-    if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在写入，请稍后重试。");
+    waitForShelf(lock);
     check();
     QVariantMap info;
     if(patch){latest=merge(path,entries,doc,&info);doc=Shelf::document(entries);}
@@ -241,7 +263,7 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     const auto version=cardserver::stamp(path);
     lock.unlock();
     if(!review(info))throw QStringLiteral("已跳过，原库未改动。");
-    if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在写入，请稍后重试。");
+    waitForShelf(lock);
     check();
     if(version!=cardserver::stamp(path))throw QStringLiteral("预览期间游戏库已变化，请重新检查。");
     mobile::write(path,entries,{},false,[&]{Shelf::backup(path);});
