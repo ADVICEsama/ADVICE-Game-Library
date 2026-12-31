@@ -61,13 +61,15 @@ class Reader final: public QObject{
     struct Decision { QSemaphore answered; bool accepted=false; };
     std::shared_ptr<Decision> pendingDecision;
     QVariantMap updatePreview;
+    delta::ReviewPtr details;
     bool reviewUpdate(QVariantMap info,bool batch){
         auto reply=std::make_shared<Decision>();
         auto thread=QThread::currentThread();
+        const auto review=info.take("_review").value<delta::ReviewPtr>();
         info.insert("batch",batch);
-        QMetaObject::invokeMethod(this,[this,info,reply,thread]{
+        QMetaObject::invokeMethod(this,[this,info,reply,thread,review]{
             if(worker!=thread||thread->isInterruptionRequested())return;
-            pendingDecision=reply;updatePreview=info;emit previewChanged();
+            details=review;pendingDecision=reply;updatePreview=info;emit previewChanged();
         },Qt::QueuedConnection);
         while(!thread->isInterruptionRequested())
             if(reply->answered.tryAcquire(1,150))return reply->accepted&&!thread->isInterruptionRequested();
@@ -526,10 +528,16 @@ public:
             scan(shelfQuery,archived);
         }catch(...){shelfError="未能保存书架设置，请检查可用空间。";emit shelfChanged();}
     }
+    Q_INVOKABLE QVariantList reviewPage(int section,int number) const{
+        return details?details->page(section,number):QVariantList{};
+    }
+    Q_INVOKABLE QVariantList reviewFields(int section,int index) const{
+        return details?details->fields(section,index):QVariantList{};
+    }
     Q_INVOKABLE void decideUpdate(bool accept){
         if(!pendingDecision)return;
         auto reply=std::move(pendingDecision);
-        updatePreview.clear();emit previewChanged();
+        details.reset();updatePreview.clear();emit previewChanged();
         reply->accepted=accept;reply->answered.release();
     }
     Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetch);}

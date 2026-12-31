@@ -1,5 +1,6 @@
 #pragma once
 #include "Shelf.h"
+#include "Review.h"
 
 // A delta travels in a normal encrypted envelope. The previous full package
 // identifies its exact base, independent of the local cache's encryption.
@@ -92,18 +93,17 @@ inline void mark(const QString &file,const QString &version,const QString &serve
     if(version.isEmpty()){meta.remove("stamp");meta.remove("sha256");}
     else{meta.setValue("stamp",cardserver::stamp(file));meta.setValue("sha256",version);}
 }
-// The counter is exact, while only a small, fixed number of labels crosses
-// into QML. No download addresses, image bytes or descriptions are returned.
 struct Changes {
     int count=0;
-    QVariantList examples;
-    void add(const QJsonObject &game,const QString &reason,bool consented){
+    Review *review;
+    int sectionId;
+    void add(const QJsonObject &before,const QJsonObject &after,const QString &reason,bool artwork=false){
         ++count;
-        if(!consented||examples.size()>=40)return;
-        examples.append(QVariantMap{{"name",game["name"].toString().left(150)},
-            {"number",game["legacyId"].toVariant().toString().left(30)},{"detail",reason.left(160)}});
+        if(review)review->sections[sectionId].append(Review::Item{before,after,reason.left(160),artwork});
     }
-    QVariantMap section() const{return {{"count",count},{"items",examples}};}
+    QVariantMap section() const{
+        return {{"count",count},{"items",review?review->page(sectionId,0):QVariantList{}}};
+    }
 };
 inline QVariantMap describe(const QString &file,const QJsonObject &prev,const QJsonObject &next,
                             const QSet<QString> &media,bool incremental){
@@ -114,7 +114,8 @@ inline QVariantMap describe(const QString &file,const QJsonObject &prev,const QJ
     if(incoming["adultOnly"].toBool()||!incoming["notice"].toString().isEmpty()||!incoming["disclaimer"].toString().isEmpty()){
         for(auto k:{"title","about","notice","disclaimer","adultOnly"})if(profile[k]!=incoming[k])consented=false;
     }
-    Changes added,edited,removed;
+    auto review=consented?std::make_shared<Review>():ReviewPtr{};
+    Changes added{0,review.get(),0},edited{0,review.get(),1},removed{0,review.get(),2};
     const auto before=prev["games"].toArray(),after=next["games"].toArray();
     auto left=records(before);
     bool reordered=false;
@@ -122,7 +123,7 @@ inline QVariantMap describe(const QString &file,const QJsonObject &prev,const QJ
         const auto g=after.at(i).toObject();
         const auto id=g["id"].toString();
         const auto old=left.take(id);
-        if(old.isEmpty()){added.add(g,"新增作品",consented);continue;}
+        if(old.isEmpty()){added.add({},g,"新增作品");continue;}
         if(i>=before.size()||before.at(i).toObject()["id"]!=g["id"])reordered=true;
         auto cover=g["cover"].toObject();
         bool artwork=old["cover"]!=g["cover"]||media.contains(cover["thumb"].toString())||media.contains(cover["full"].toString());
@@ -137,17 +138,20 @@ inline QVariantMap describe(const QString &file,const QJsonObject &prev,const QJ
         if(old["platforms"]!=g["platforms"])what<<"平台";
         for(auto k:{"genres","themes","styles","features","extraTags","source"})
             if(old[k]!=g[k]){what<<"分类";break;}
-        edited.add(g,what.isEmpty()?QStringLiteral("作品资料"):what.join(" · "),consented);
+        edited.add(old,g,what.isEmpty()?QStringLiteral("作品资料"):what.join(" · "),artwork);
     }
-    for(auto v:before)if(left.contains(v.toObject()["id"].toString()))removed.add(v.toObject(),"将从本库移除",consented);
+    for(auto v:before)if(left.contains(v.toObject()["id"].toString()))removed.add(v.toObject(),{},"将从本库移除");
     QStringList fields;
     if(profile!=incoming)fields<<"库资料";
     if(prev["drives"]!=next["drives"])fields<<"网盘";
     if(prev["sources"]!=next["sources"])fields<<"分类";
+    if(prev["onlineCovers"]!=next["onlineCovers"])fields<<"在线封面";
     if(reordered&&!added.count&&!removed.count)fields<<"顺序";
+    if(review)review->library(prev,next,media,reordered&&!added.count&&!removed.count);
     if(!added.count&&!edited.count&&!removed.count&&fields.isEmpty())fields<<"版本信息";
     return {{"ready",true},{"incremental",incremental},{"title",name.left(50)},{"consented",consented},
         {"before",before.size()},{"after",after.size()},{"fields",fields.join("、")},
+        {"_review",QVariant::fromValue(review)},{"metadata",review&&!review->metadata.isEmpty()},
         {"sections",QVariantList{added.section(),edited.section(),removed.section()}}};
 }
 inline QString merge(const QString &file,cards::Index &patch,const QJsonObject &p,QVariantMap *preview=nullptr){
@@ -200,8 +204,8 @@ inline QVariantMap fullPreview(const QString &path,const cards::Index &entries,c
         if(it.key()!="data/games.js"&&it.value()!=old.value(it.key()))media.insert(it.key());
     return describe(path,prev,doc,media,false);
 }
-using Review=std::function<bool(QVariantMap)>;
-inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const Review &review){
+using ReviewCallback=std::function<bool(QVariantMap)>;
+inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const ReviewCallback &review){
     const auto path=shelf.path(job.value("slot").toString());
     const auto address=cardserver::baseAddress(job.value("server").toString());
     const auto login=job.value("login").toString(),password=job.value("password").toString();

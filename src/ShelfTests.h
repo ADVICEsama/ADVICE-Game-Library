@@ -180,7 +180,7 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         auto revised=sample;
         auto games=sample["games"].toArray();games.removeFirst();
         games.prepend(QJsonObject{{"id","extra"},{"name","新作品"},{"cover",QJsonObject{{"thumb",primary}}}});
-        games.replace(1,QJsonObject{{"id","G1"},{"name","修改后"},{"cover",QJsonObject{{"thumb","media/thumb/new.png"}}}});
+        games.replace(1,QJsonObject{{"id","G1"},{"name","潮汐来信"},{"summary","灯塔亮起时，留意岸边的信箱。"},{"platforms",QJsonArray{"pc","android"}},{"rating",8.5},{"cover",QJsonObject{{"thumb","media/thumb/new.png"}}}});
         revised["games"]=games;
         cards::Index updated{{"data/games.js",mobile::payload(revised)},{primary,"existing"},{"media/thumb/new.png","added"}};
         const QString secret="test-51",firstFile=base+"/v1.mmcards",secondFile=base+"/v2.mmcards";
@@ -196,12 +196,19 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(meta["changed"].toArray().size()!=2||payload.contains(primary)||payload.size()!=2)return 255;
         auto bad=meta;bad["result"]="invalid";
         try{delta::merge(local,payload,bad);return 256;}catch(const QString &){}
+        auto paged=delta::describe(local,sample,pack("更新","分页测试",0),{},true).value("_review").value<delta::ReviewPtr>();
+        if(!paged||paged->page(2,54).size()!=40||!paged->page(2,55).isEmpty()||paged->fields(2,2199).isEmpty())return 295;
+        auto hidden=revised;hidden["profile"]=QJsonObject{{"adultOnly",true}};
+        auto restricted=delta::describe(local,sample,hidden,{},true);
+        if(restricted.value("consented").toBool()||restricted.value("_review").value<delta::ReviewPtr>())return 296;
+        paged.reset();
         int seen=0;
         bool valid=true;
         const auto watch=QObject::connect(&reader,&Reader::previewChanged,win,[&]{
             const auto info=reader.property("updatePreview").toMap();
             if(!info.value("ready").toBool())return;
             ++seen;
+            qInfo()<<"preview check"<<seen<<info.value("consented").toBool()<<info.value("metadata").toBool();
             const auto sections=info.value("sections").toList();
             if(sections.size()!=3)valid=false;
             else if(seen<=3){
@@ -215,11 +222,24 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
                 if(!lock.tryLock(0))valid=false;
                 else lock.unlock();
                 auto dialog=win->findChild<QObject*>("libraryUpdatePreview");
-                if(!dialog||!dialog->property("opened").toBool())valid=false;
+                if(!dialog||!dialog->property("opened").toBool()){valid=false;qWarning()<<"preview not open"<<seen;}
                 if(seen==6){reader.decideUpdate(false);return;}
+                if(seen==4&&!reader.reviewFields(2,0).isEmpty())valid=false;
+                if(seen==5&&reader.reviewFields(3,0).isEmpty())valid=false;
                 if(seen==1){
                     if(!win->grabWindow().save(prefix+"-preview.png"))valid=false;
-                    reader.decideUpdate(false);return;
+                    if(!dialog){reader.decideUpdate(false);return;}
+                    auto changes=reader.reviewFields(1,0);
+                    if(changes.isEmpty()||changes.first().toMap()["a"]!="测试作品 1"||changes.first().toMap()["b"]!="潮汐来信"
+                       ||reader.reviewFields(0,0).isEmpty()||reader.reviewFields(2,0).isEmpty())valid=false;
+                    dialog->setProperty("tab",1);
+                    if(!QMetaObject::invokeMethod(dialog,"showDetails",Q_ARG(QVariant,QVariant(0))))valid=false;
+                    QTimer::singleShot(160,win,[&,dialog]{
+                        if(!dialog->property("inspecting").toBool()||!win->grabWindow().save(prefix+"-changes.png")
+                            ||!QMetaObject::invokeMethod(dialog,"back")||dialog->property("inspecting").toBool())valid=false;
+                        reader.decideUpdate(false);
+                    });
+                    return;
                 }
                 if(seen==2)QSettings(local+".ini",QSettings::IniFormat).setValue("modified",true);
                 auto confirm=win->findChild<QObject*>("applyUpdate");
@@ -269,7 +289,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         mobile::write(third,{{"data/games.js",mobile::payload(doc)}},secret);
         auto full=contents(third);
         int requests=0,applied=0,progress=0;
-        const auto link=QObject::connect(&reader,&Reader::libraryProgress,win,[&](QString,QString,bool changed){++progress;if(changed)++applied;});
+        const auto link=QObject::connect(&reader,&Reader::libraryProgress,win,[&](QString,QString status,bool changed){
+            ++progress;if(changed)++applied;
+            if(progress%2==0)qInfo()<<"fixture result"<<progress<<status;
+        });
         reader.runBatch(queue,[&](QString base,QString login,QString digest)->QByteArray{
             ++requests;
             if(base!=server+login||digest.isEmpty())throw QStringLiteral("unexpected endpoint");
@@ -280,7 +303,10 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         const bool ok=pump(100);
         QObject::disconnect(link);
         if(!ok||!valid||seen!=5||applied!=2||requests!=4||progress!=10||count(one)!=24||count(two)!=24||count(three)!=0
-            ||count(dest)!=39||Shelf::readLocal(local)!=next||Shelf::readLocal(local+".previous")!=updated)return 260;
+            ||count(dest)!=39||Shelf::readLocal(local)!=next||Shelf::readLocal(local+".previous")!=updated){
+            qWarning()<<"batch verification"<<ok<<valid<<seen<<applied<<requests<<progress<<count(one)<<count(two)<<count(three)<<count(dest);
+            return 260;
+        }
         int checked=0;
         auto beforeSkip=contents(three);
         reader.runBatch({task(three,"three"),task(two,"two")},[&](QString,QString,QString){

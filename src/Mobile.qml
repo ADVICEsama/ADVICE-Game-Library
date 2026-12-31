@@ -211,7 +211,7 @@ Window {
         return true
     }
     function requestBack(){
-        if(updateDialog.active){reader.decideUpdate(false);return true}
+        if(updateDialog.active){if(updateDialog.item)updateDialog.item.back();return true}
         if(shelfLoader.item){shelfLoader.item.back();return true}
         if(sheetLoader.item&&!zoom&&!editor.item&&!reader.visible&&!(poster&&poster.opened)){
             sheetLoader.item.dismiss()
@@ -220,7 +220,7 @@ Window {
         return back()
     }
     onClosing:function(e){
-        if(updateDialog.active){reader.decideUpdate(false);e.accepted=false;return}
+        if(updateDialog.active){if(updateDialog.item)updateDialog.item.back();e.accepted=false;return}
         if(!shelfLoader.item&&!editor.item&&reader.visible&&(!reader.accepted||reader.requiredPack))return
         if(!demoMode&&requestBack())e.accepted=false
     }

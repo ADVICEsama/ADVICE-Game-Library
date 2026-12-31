@@ -17,6 +17,7 @@ inline QString address(const QString &url){
     return value.isValid()&&!value.host().isEmpty()?value.toDisplayString(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment):QString();
 }
 inline QString readable(const QString &key,const QJsonValue &value){
+    if(value.isUndefined()||value.isNull())return {};
     if(key=="recommended")return value.toBool()?"是":"否";
     if(key=="platforms"){
         const auto list=value.toArray();
@@ -31,7 +32,10 @@ inline QString readable(const QString &key,const QJsonValue &value){
     if(key=="download"){
         if(!value["custom"].toBool())return "沿用本库";
         QStringList names;
-        for(QJsonValue item:value["entries"].toArray())names<<item["name"].toString(item["id"].toString());
+        for(QJsonValue item:value["entries"].toArray()){
+            const auto host=QUrl(item["url"].toString()).host();
+            names<<item["name"].toString(item["id"].toString())+(host.isEmpty()?QString():" ("+host+")");
+        }
         return names.isEmpty()?"隐藏入口":names.join(" · ");
     }
     if(value.isArray()){
@@ -56,7 +60,12 @@ inline QVariantList rows(const QJsonObject &a,const QJsonObject &b,bool onlyChan
         const QString key=field.key;
         const bool changed=a[key]!=b[key]||(media&&key=="cover");
         if(!changed&&(onlyChanges||(!a.contains(key)&&key!="platforms")))continue;
-        const auto first=readable(key,a[key]),second=readable(key,b[key]);
+        auto first=readable(key,a[key]),second=readable(key,b[key]);
+        if(key=="platforms"||key=="download"||key=="recommended"){
+            const QString fallback=key=="platforms"?"PC":key=="download"?"沿用本库":"否";
+            if(!a.isEmpty()&&first.isEmpty())first=fallback;
+            if(!b.isEmpty()&&second.isEmpty())second=fallback;
+        }
         if(!changed&&first.isEmpty()&&second.isEmpty())continue;
         out.append(QVariantMap{{"key",key},{"label",QString(field.label)},{"a",first},{"b",second},{"changed",changed}});
     }
