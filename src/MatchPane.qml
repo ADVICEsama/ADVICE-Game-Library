@@ -8,11 +8,12 @@ Item {
     property bool planning:false
     property bool merging:false
     property bool useB:false
+    property bool chosen:false
     property bool removeOther:false
     property bool finished:false
     readonly property var changes:ready?(useB?pair.intoB:pair.intoA):[]
     function plan(merge){
-        merging=merge;removeOther=!merge;useB=false;planning=true
+        merging=merge;removeOther=!merge;useB=false;chosen=merge;planning=true
     }
     property var pair:({})
     property string problem:""
@@ -81,8 +82,8 @@ Item {
                 Action {required property int index;required property string modelData
                     width:(options.width-8)/2;height:44;enabled:!reader.busy
                     text:(pane.merging?"合并至 ":"只保留 ")+modelData
-                    selected:pane.useB===(index===1)
-                    onClicked:pane.useB=index===1}
+                    selected:pane.chosen&&pane.useB===(index===1)
+                    onClicked:{pane.useB=index===1;pane.chosen=true}}
             }
         }
     }
@@ -93,14 +94,15 @@ Item {
         header:Column {
             width:parent.width-8;spacing:6
             Label {width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.2;font.bold:true
-                text:!pane.ready?"":(pane.merging?"写入":"保留")+"「"+(pane.useB?pane.pair.b:pane.pair.a).library+"」的《"+(pane.useB?pane.pair.b:pane.pair.a).name+"》"}
+                text:!pane.ready?"":!pane.chosen?"请先选择要保留的版本":(pane.merging?"写入":"保留")+"「"+(pane.useB?pane.pair.b:pane.pair.a).library+"」的《"+(pane.useB?pane.pair.b:pane.pair.a).name+"》"}
             Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:!pane.merging?"同名或同编号也可能是不同作品，请核对后再移除。":pane.changes.length?
                     "补齐空项，合并标签、平台、别名和链接。冲突时沿用所选版本。":"当前版本已包含可合并的资料，可换另一份或返回。"}
-            Action {visible:pane.merging&&pane.changes.length>0;selected:pane.removeOther;enabled:!reader.busy
-                text:(pane.removeOther?"☑  ":"☐  ")+"合并成功后移除另一份";width:parent.width;height:44
-                onClicked:pane.removeOther=!pane.removeOther}
-            Label {visible:pane.removeOther&&pane.ready;width:parent.width;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+            Row {visible:pane.merging&&pane.changes.length>0;enabled:!reader.busy;width:parent.width;spacing:6
+                Action {width:(parent.width-6)/2;height:44;text:"保留另一份";selected:!pane.removeOther;onClicked:pane.removeOther=false}
+                Action {width:(parent.width-6)/2;height:44;text:"移除另一份";selected:pane.removeOther;onClicked:pane.removeOther=true}
+            }
+            Label {visible:pane.chosen&&pane.removeOther&&pane.ready;width:parent.width;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:!pane.ready?"":"将从「"+(pane.useB?pane.pair.a:pane.pair.b).library+"」移除《"+(pane.useB?pane.pair.a:pane.pair.b).name+"》"}
             Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
                 text:"只改本机书架，写入前会替换该库的上一版备份。"}
@@ -120,8 +122,8 @@ Item {
                 text:pane.planning?"取消":pane.ready?"返回":"返回查重";onClicked:pane.back()}
             Action {visible:pane.ready&&!pane.planning;width:(parent.width-12)/3;height:46;text:"保留一份";onClicked:pane.plan(false)}
             Action {visible:pane.ready;height:46;width:pane.planning?parent.width*.68-6:(parent.width-12)/3
-                enabled:!pane.planning||!pane.merging||pane.changes.length>0;selected:true
-                text:reader.busy?"处理中…":!pane.planning?"合并信息":pane.merging?(pane.removeOther?"合并并移除":"确认合并"):"确认移除 "+(pane.useB?"A":"B")
+                enabled:!pane.planning||(pane.chosen&&(!pane.merging||pane.changes.length>0));selected:true
+                text:reader.busy?"处理中…":!pane.planning?"合并信息":pane.merging?(pane.removeOther?"合并并移除":"确认合并"):!pane.chosen?"确认移除":"确认移除 "+(pane.useB?"A":"B")
                 onClicked:if(!pane.planning)pane.plan(true);else reader.resolvePair(pane.useB,pane.merging,pane.removeOther)}
         }
     }
