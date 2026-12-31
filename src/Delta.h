@@ -219,7 +219,17 @@ inline void waitForShelf(QLockFile &lock){
     }
     throw QStringLiteral("已停止检查。");
 }
-inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const ReviewCallback &review){
+struct BatchAttempt {
+    QString phase;
+    bool skipped=false,retried=false;
+    std::function<void()> retrying;
+};
+inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch,const ReviewCallback &review,
+                       BatchAttempt *batch=nullptr){
+    auto stage=[&](const QString &label,bool skipped=false){
+        if(batch){batch->phase=label;batch->skipped=skipped;}
+    };
+    stage("检查本地版本");
     const auto path=shelf.path(job.value("slot").toString());
     const auto address=cardserver::baseAddress(job.value("server").toString());
     const auto login=job.value("login").toString(),password=job.value("password").toString();
@@ -229,7 +239,10 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     waitForShelf(lock);
     QSettings meta(path+".ini",QSettings::IniFormat);
     const auto expected=cleanBase(path);
-    if(expected.isEmpty())throw QStringLiteral("本库已修改或缺少版本信息，已跳过。");
+    if(expected.isEmpty()){
+        stage("本地已修改或缺少版本",true);
+        throw QStringLiteral("本库已修改或缺少版本信息，已跳过。");
+    }
     const auto library=meta.value("library").toString();
     auto check=[&]{
         meta.sync();
@@ -241,7 +254,23 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     };
     check();
     lock.unlock();
-    auto bytes=fetch(address,login,expected);
+    QByteArray bytes;
+    // Only retry the read-only download. Never repeat a login rejection, review or write.
+    for(int attempt=0;;++attempt){
+        stage("连接服务器");
+        try{bytes=fetch(address,login,expected);break;}
+        catch(const cardserver::Temporary &e){
+            if(attempt||!batch||!batch->retrying)throw e.message;
+            batch->retrying();
+            for(int i=0;i<9&&!QThread::currentThread()->isInterruptionRequested();++i)QThread::msleep(100);
+            stage("复核本地版本");
+            waitForShelf(lock);
+            check();
+            lock.unlock();
+            batch->retried=true;
+        }
+    }
+    stage("校验下载内容");
     if(bytes.isEmpty()){
         waitForShelf(lock);
         check();
@@ -262,7 +291,11 @@ inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fe
     if(!patch)info=fullPreview(path,entries,doc);
     const auto version=cardserver::stamp(path);
     lock.unlock();
-    if(!review(info))throw QStringLiteral("已跳过，原库未改动。");
+    if(!review(info)){
+        stage("手动跳过",true);
+        throw QStringLiteral("已跳过，原库未改动。");
+    }
+    stage("提交更新");
     waitForShelf(lock);
     check();
     if(version!=cardserver::stamp(path))throw QStringLiteral("预览期间游戏库已变化，请重新检查。");

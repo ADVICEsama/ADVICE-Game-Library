@@ -544,7 +544,7 @@ public:
         details.reset();updatePreview.clear();emit previewChanged();
         reply->accepted=accept;reply->answered.release();
     }
-    Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetch);}
+    Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetchBatch);}
     void runBatch(const QVariantList &jobs,delta::Fetch fetch){
         if(testing||!accepted||editing||busy||jobs.isEmpty())return;
         busy=true;emit changed();
@@ -554,11 +554,22 @@ public:
                 const auto job=request.toMap();
                 const auto slot=job.value("slot").toString();
                 emit libraryProgress(slot,"正在检查…",false);
+                delta::BatchAttempt batch;
+                batch.retrying=[&]{
+                    emit libraryProgress(slot,"连接暂时中断，正在重试 1/1…",false);
+                };
+                QString state="failed",text;
                 try{
-                    const auto result=delta::refresh(store,job,fetch,[this](QVariantMap info){return reviewUpdate(info,true);});
-                    emit libraryProgress(slot,result.isEmpty()?QStringLiteral("已是最新"):result,!result.isEmpty());
-                }catch(const QString &why){emit libraryProgress(slot,why,false);}
-                catch(...){emit libraryProgress(slot,"检查失败，请重试",false);}
+                    const auto result=delta::refresh(store,job,fetch,[this](QVariantMap info){return reviewUpdate(info,true);},&batch);
+                    state=result.isEmpty()?"current":"updated";
+                    text=result.isEmpty()?QStringLiteral("已是最新"):result;
+                }catch(const QString &why){
+                    text=why;
+                    if(QThread::currentThread()->isInterruptionRequested()){state="stopped";text="已停止";}
+                    else if(batch.skipped)state="skipped";
+                }catch(...){text="检查失败，请重试";}
+                emit libraryProgress(slot,(batch.retried?QStringLiteral("已重试 · "):QString())+text,state=="updated");
+                emit libraryOutcome(slot,state);
             }
         });
         connect(worker,&QThread::finished,this,[this]{
@@ -789,6 +800,7 @@ signals:
     void previewChanged();
     void shelfChanged();
     void libraryProgress(QString slot,QString text,bool updated);
+    void libraryOutcome(QString slot,QString state);
     void updatesFinished();
     void transferFinished(bool copied,QString text);
     void gameRequested(QString gameId);

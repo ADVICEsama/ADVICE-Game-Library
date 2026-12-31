@@ -51,12 +51,14 @@ public final class RemoteImage {
             try (InputStream in=c.getInputStream(); java.io.FileOutputStream file=new java.io.FileOutputStream(path)) {
                 byte[] buffer=new byte[65536];
                 for(int n;(n=in.read(buffer))!=-1;){
-                    if(android.os.SystemClock.elapsedRealtime()>deadline)return 0;
+                    if(android.os.SystemClock.elapsedRealtime()>deadline)return -1;
                     if((limit-=n)<0)return 413;
                     file.write(buffer,0,n);
                 }
             }
             return 200;
+        } catch (java.net.SocketTimeoutException | java.net.SocketException | java.net.UnknownHostException e) {
+            return -1;
         } catch (Exception ignored) { return 0; }
         finally { if(c!=null)c.disconnect(); }
     }

@@ -376,6 +376,41 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         button=entry(entry,win->contentItem());
         if(!button||!QMetaObject::invokeMethod(button,"clicked")||!pump(150)||popup->property("batchCount")!=1
            ||!win->grabWindow().save(prefix+"-updates.png"))return 263;
+        if(!cardserver::retryable(503)||!cardserver::retryable(-1)||cardserver::retryable(429)
+           ||cardserver::retryable(403)||cardserver::retryable(0))return 313;
+        for(const auto &path:{one,two}){
+            targetButton="update_"+shelf.slot(path);
+            button=entry(entry,win->contentItem());
+            if(!button||!QMetaObject::invokeMethod(button,"clicked"))return 314;
+        }
+        int recovered=0,offline=0,rejected=0;
+        reader.runBatch({task(local,"current"),task(one,"one"),task(two,"two")},[&](QString,QString login,QString)->QByteArray{
+            if(login=="current"){
+                if(++recovered==1)throw cardserver::Temporary{"temporary"};
+                return {};
+            }
+            if(login=="one"){++offline;throw cardserver::Temporary{"网络暂时不可用"};}
+            ++rejected;throw QStringLiteral("服务器拒绝登录，请检查访问密码。");
+        });
+        if(!pump(120)||recovered!=2||offline!=2||rejected!=1||popup->property("failureCount")!=2
+           ||!win->grabWindow().save(prefix+"-retry.png"))return 315;
+        if(!QMetaObject::invokeMethod(popup,"retryFailed")||!pump(160)||popup->property("batchCount")!=2
+           ||popup->property("finished").toBool()||!win->grabWindow().save(prefix+"-reselected.png"))return 316;
+        // Stop during the delay must cancel both the retry and remaining jobs.
+        int stopped=0;
+        const auto stop=QObject::connect(&reader,&Reader::libraryProgress,win,[&](QString,QString text,bool){
+            if(text.contains("正在重试"))reader.stopUpdates();
+        });
+        reader.runBatch({task(one,"one"),task(two,"two")},[&](QString,QString,QString)->QByteArray{
+            ++stopped;throw cardserver::Temporary{"temporary"};
+        });
+        const bool ended=pump();
+        QObject::disconnect(stop);
+        if(!ended||stopped!=1||popup->property("failureCount").toInt()!=0){
+            qWarning()<<"stop during retry"<<ended<<stopped<<popup->property("failureCount");
+            return 317;
+        }
+        qInfo()<<"shelf retry checks passed";
         // An existing path can refer to a different cover in another library.
         auto source=Shelf::document(Shelf::readLocal(one));
         auto recipient=Shelf::document(Shelf::readLocal(two));
