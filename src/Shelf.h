@@ -183,6 +183,9 @@ struct Shelf {
             item["labels"]=labels.toVariantMap();
             for(auto k:{"title","keeper","about"})if(!labels[k].toString().isEmpty())item[k]=labels[k].toString();
             item["allowed"]=allowed;item["slot"]=slot(file);item["active"]=file==current;
+            item["server"]=meta.value("server").toString();
+            item["clean"]=ready&&!meta.value("modified").toBool()&&meta.value("sha256").toString().size()==64
+                          &&meta.value("stamp").toString()==meta.value("indexStamp").toString();
             item["pin"]=meta.value("pinned").toBool();
             item["backup"]=QFileInfo(file+".previous").isFile();
             const auto date=QFileInfo(file).lastModified();

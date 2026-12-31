@@ -153,6 +153,78 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!pump()||Shelf::readLocal(local)!=updated||Shelf::readLocal(local+".previous")!=original
            ||delta::cleanBase(local)!=delta::sha(contents(secondFile))||catalog.locate("extra")<0)return 257;
         try{delta::merge(local,payload,meta);return 258;}catch(const QString &){}
+        // Three separate addresses and credentials. Failed items must not stop
+        // subsequent downloads, or enable updating a locally edited library.
+        auto addRemote=[&](QString label,QString route){
+            auto doc=pack(label,"模拟联网作品",24);
+            const auto path=shelf.target(doc);
+            cards::Index items{{"data/games.js",mobile::payload(doc)}};
+            mobile::write(path,items,{});
+            delta::mark(path,delta::sha(mobile::payload(doc)),route);
+            Shelf::index(path,doc,items,true);
+            return path;
+        };
+        const QString server="https://library.example.org/";
+        const auto one=addRemote("山野手记",server+"one"),two=addRemote("海港收藏馆",server+"two");
+        const auto three=addRemote("云间图书馆",server+"three");
+        QSettings(local+".ini",QSettings::IniFormat).setValue("server",server+"current");
+        QSettings(dest+".ini",QSettings::IniFormat).setValue("server",server+"edited");
+        auto task=[&](QString path,QString route){
+            return QVariantMap{{"slot",shelf.slot(path)},{"server",server+route},{"login",route},{"password",secret}};
+        };
+        const QVariantList queue{task(dest,"edited"),task(one,"one"),task(two,"two"),task(three,"three"),task(local,"current")};
+        auto next=updated;
+        revised["profile"]=QJsonObject{{"title","潮汐档案 · 第三期"}};
+        next["data/games.js"]=mobile::payload(revised);
+        auto third=base+"/third.mmcards";
+        mobile::write(third,next,secret);
+        auto diff=contents(delta::generate(secondFile,third,secret));
+        auto doc=Shelf::document(Shelf::readLocal(three));
+        doc["games"]=QJsonArray{};
+        mobile::write(third,{{"data/games.js",mobile::payload(doc)}},secret);
+        auto full=contents(third);
+        int requests=0,applied=0,progress=0;
+        const auto link=QObject::connect(&reader,&Reader::libraryProgress,win,[&](QString,QString,bool changed){++progress;if(changed)++applied;});
+        reader.runBatch(queue,[&](QString base,QString login,QString digest)->QByteArray{
+            ++requests;
+            if(base!=server+login||digest.isEmpty())throw QStringLiteral("unexpected endpoint");
+            if(login=="two")return {};
+            if(login=="current")return diff;
+            return full;
+        });
+        const bool ok=pump(100);
+        QObject::disconnect(link);
+        if(!ok||applied!=2||requests!=4||progress!=10||count(one)!=24||count(two)!=24||count(three)!=0
+            ||count(dest)!=39||Shelf::readLocal(local)!=next||Shelf::readLocal(local+".previous")!=updated)return 260;
+        reader.useLast();
+        if(!pump(300)||!QMetaObject::invokeMethod(win,"openShelf",Q_ARG(QVariant,QVariant()))||!pump(360))return 261;
+        popup=win->findChild<QObject*>("libraryShelf");
+        if(!popup||!QMetaObject::invokeMethod(popup,"beginSync")||!pump(200))return 262;
+        targetButton="update_"+shelf.slot(local);
+        button=entry(entry,win->contentItem());
+        if(!button||!QMetaObject::invokeMethod(button,"clicked")||!pump(150)||popup->property("batchCount")!=1
+           ||!win->grabWindow().save(prefix+"-updates.png"))return 263;
+        // An existing path can refer to a different cover in another library.
+        auto source=Shelf::document(Shelf::readLocal(one));
+        auto recipient=Shelf::document(Shelf::readLocal(two));
+        auto items=source["games"].toArray();
+        const auto ref="media/thumb/common.jpg";
+        for(int k=0;k<2;++k){
+            auto game=items[k].toObject();game["legacyId"]=QString::number(351+k);
+            game["cover"]=QJsonObject{{"thumb",ref},{"full",ref}};items.replace(k,game);
+        }
+        source["games"]=items;
+        mobile::write(one,{{"data/games.js",mobile::payload(source)},{ref,"first"}},{});
+        mobile::write(two,{{"data/games.js",mobile::payload(recipient)},{ref,"second"}},{});
+        QSettings(two+".ini",QSettings::IniFormat).setValue("consented",true);
+        Transfer move;
+        move.source=source;move.files.insert(ref,"first");
+        move.run(shelf,one,two,cardserver::stamp(one),{"G0"},true);
+        auto copied=Shelf::readLocal(two);
+        auto cover=Shelf::document(copied)["games"].toArray().last().toObject()["cover"].toObject();
+        if(!move.moved||cover["thumb"]!=cover["full"]||copied.value(cover["full"].toString())!="first"
+           ||copied.value(ref)!="second"||Shelf::readLocal(one).value(ref)!="first")return 264;
+        qInfo()<<"shelf batch sync checked"<<requests<<"applied"<<applied;
         qInfo()<<"shelf tests passed";return 0;
     }catch(const QString &s){qWarning()<<s;return 237;}
 }

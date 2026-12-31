@@ -284,7 +284,7 @@ public:
         writeDocument({},settings,false,{},plain?QString():password,true);
     }
     bool waiting=false;
-    ~Reader(){if(scanner){scanner->requestInterruption();scanner->wait();delete scanner;}if(worker){worker->wait();delete worker;}}
+    ~Reader(){if(scanner){scanner->requestInterruption();scanner->wait();delete scanner;}if(worker){worker->requestInterruption();worker->wait();delete worker;}}
     bool saved()const{return !testing&&QFileInfo(cache).isFile();}
     bool requiredPack()const{return model.shell&&!unlocked;}
     Q_INVOKABLE void refresh(bool enable){
@@ -391,6 +391,30 @@ public:
             scan(shelfQuery,archived);
         }catch(...){shelfError="未能保存书架设置，请检查可用空间。";emit shelfChanged();}
     }
+    Q_INVOKABLE void updateLibraries(QVariantList jobs){runBatch(jobs,cardserver::fetch);}
+    void runBatch(const QVariantList &jobs,delta::Fetch fetch){
+        if(testing||!accepted||editing||busy||jobs.isEmpty())return;
+        busy=true;emit changed();
+        worker=QThread::create([this,store=shelf,jobs,fetch]{
+            for(const auto &request:jobs){
+                if(QThread::currentThread()->isInterruptionRequested())break;
+                const auto job=request.toMap();
+                const auto slot=job.value("slot").toString();
+                emit libraryProgress(slot,"正在检查…",false);
+                try{
+                    const auto result=delta::refresh(store,job,fetch);
+                    emit libraryProgress(slot,result.isEmpty()?QStringLiteral("已是最新"):result,!result.isEmpty());
+                }catch(const QString &why){emit libraryProgress(slot,why,false);}
+                catch(...){emit libraryProgress(slot,"检查失败，请重试",false);}
+            }
+        });
+        connect(worker,&QThread::finished,this,[this]{
+            worker->deleteLater();worker=nullptr;busy=false;
+            emit changed();emit updatesFinished();
+        });
+        worker->start(QThread::LowPriority);
+    }
+    Q_INVOKABLE void stopUpdates(){if(worker&&busy)worker->requestInterruption();}
     Q_INVOKABLE void transferGames(QStringList ids,QString slot,bool move){
         if(testing||!canSaveAs()||busy||editing||ids.isEmpty()||ids.size()>50000){
             emit transferFinished(false,"请先打开书架内的游戏库并选择作品。");return;
@@ -429,7 +453,7 @@ public:
     Q_INVOKABLE void switchLibrary(QString slot,QString game,bool previous){
         const auto path=shelf.path(slot);
         if(testing||busy||editing||!accepted||path.isEmpty())return;
-        if(!previous&&unlocked&&path==cache){
+        if(!previous&&unlocked&&path==cache&&loadedStamp==cardserver::stamp(cache)){
             visible=false;emit changed();
             if(!game.isEmpty()){emit imported();emit gameRequested(game);}
             return;
@@ -560,6 +584,8 @@ signals:
     void changed();
     void imported();
     void shelfChanged();
+    void libraryProgress(QString slot,QString text,bool updated);
+    void updatesFinished();
     void transferFinished(bool copied,QString text);
     void gameRequested(QString gameId);
     void fileSelected();

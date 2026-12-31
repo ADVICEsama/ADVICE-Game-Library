@@ -124,4 +124,43 @@ inline QString merge(const QString &file,cards::Index &patch,const QJsonObject &
     if(content(data)!=p["result"].toString())throw QStringLiteral("增量内容校验未通过，原库未改动。");
     patch.swap(data);return target;
 }
+// Re-check the displayed endpoint and local version both before and after
+// I/O. No credentials are stored or shared across these requests.
+using Fetch=std::function<QByteArray(QString,QString,QString)>;
+inline QString refresh(const Shelf &shelf,const QVariantMap &job,const Fetch &fetch){
+    const auto path=shelf.path(job.value("slot").toString());
+    const auto address=cardserver::baseAddress(job.value("server").toString());
+    const auto login=job.value("login").toString(),password=job.value("password").toString();
+    if(path.isEmpty()||login.isEmpty()||login.size()>128||password.size()<4||password.size()>128)
+        throw QStringLiteral("请填写访问密码和卡片口令。");
+    QSettings meta(path+".ini",QSettings::IniFormat);
+    const auto expected=cleanBase(path);
+    if(expected.isEmpty())throw QStringLiteral("本库已修改或缺少版本信息，已跳过。");
+    const auto library=meta.value("library").toString();
+    auto check=[&]{
+        meta.sync();
+        if(!Shelf::uuid(library)||meta.value("library").toString()!=library||meta.value("archived").toBool()
+           ||meta.value("server").toString()!=address||cleanBase(path)!=expected)
+            throw QStringLiteral("库或地址有变化，请重新打开书架。");
+    };
+    check();
+    auto bytes=fetch(address,login,expected);
+    if(bytes.isEmpty())return {};
+    cards::ensure(bytes.startsWith("MMCARDS1"));
+    auto entries=cards::unpack(bytes,password);
+    auto doc=Shelf::document(entries);
+    if(Shelf::identity(doc)!=library)throw QStringLiteral("服务器返回了不同游戏库，未覆盖。");
+    const bool patch=doc.contains("shelfDelta");
+    auto latest=patch?QString():sha(bytes);
+    bytes.clear();
+    QLockFile lock(shelf.home+".shelf.lock");
+    if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在写入，请稍后重试。");
+    check();
+    if(patch){latest=merge(path,entries,doc);doc=Shelf::document(entries);}
+    Shelf::validate(doc,entries);
+    mobile::write(path,entries,{},false,[&]{Shelf::backup(path);});
+    mark(path,latest,address);
+    Shelf::index(path,doc,entries,true);
+    return patch?QStringLiteral("已增量更新"):QStringLiteral("已更新完整包");
+}
 }
