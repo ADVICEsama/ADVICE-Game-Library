@@ -30,8 +30,13 @@ Window {
     readonly property bool showDrives:catalog.drives.showGlobal!==false&&!!((catalog.drives.entries||[]).length||catalog.drives.code)
     readonly property string resourceTitle:showDrives?((catalog.profile.groups||[]).length?"网盘与群聊":"全库网盘"):"QQ 交流群"
     Loader {id:shelfLoader;active:false;source:active?"Shelf.qml":"";anchors.fill:parent
-        onLoaded:{item.mobile=false;item.closed.connect(function(){Qt.callLater(function(){if(shelfLoader.item&&!shelfLoader.item.visible)shelfLoader.active=false})});item.present()}}
-    function openShelf(){if(!reader.busy&&reader.accepted)shelfLoader.active=true}
+        onLoaded:{item.mobile=false;item.closed.connect(function(){Qt.callLater(function(){if(shelfLoader.item&&!shelfLoader.item.visible)shelfLoader.active=false})});item.present(root.transferIds);root.transferIds=[]}}
+    property var transferIds:[]
+    function openShelf(ids){
+        if(reader.busy||!reader.accepted||shelfLoader.active)return
+        root.transferIds=ids||[]
+        shelfLoader.active=true
+    }
     Connections {target:reader
         function onGameRequested(gameId){const row=catalog.locate(gameId);if(row>=0)root.show(row)}
     }

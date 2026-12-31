@@ -15,22 +15,30 @@ Basic.Popup {
     modal:true;focus:true;padding:0
     anchors.centerIn:parent
     width:slim?parent.width:Math.min(740,parent.width-36)
-    height:slim?parent.height:Math.min(650,parent.height-36)
+    height:mode==="transfer"?Math.min(slim?550:460,parent.height-18):slim?parent.height:Math.min(650,parent.height-36)
     closePolicy:Basic.Popup.NoAutoClose
     background:Rectangle {color:root.sheet}
     Basic.Overlay.modal:Rectangle {color:"#97111215"}
     function refresh(){reader.scan(search.text,hiddenList)}
-    function present(){
+    property var selectedIds:[]
+    readonly property bool transferring:selectedIds.length>0
+    property bool moving:false
+    property bool finished:false
+    function present(ids){
+        selectedIds=ids||[];moving=false;finished=false
         mode="list";hiddenList=false;problem="";book={};search.clear();delay.stop()
         open();refresh();surface.forceActiveFocus()
     }
     // Closing releases every delegate. Keep the hand-off in the popup's context.
-    function choose(slot,game){
+    function choose(entry){
+        if(transferring){book=entry;mode="transfer";moving=false;problem="";return}
+        const slot=entry.slot,game=entry.gameId||""
         reader.switchLibrary(slot,game,false)
         close()
     }
     function back(){
         if(reader.busy)return
+        if(finished){close();return}
         if(mode==="restore"){mode="edit";return}
         if(mode!=="list"){mode="list";problem="";Qt.inputMethod.hide();return}
         close()
@@ -47,7 +55,9 @@ Basic.Popup {
     function apply(){
         if(reader.busy)return
         Qt.inputMethod.hide()
-        if(mode==="create"){
+        if(mode==="transfer"){
+            problem="";reader.transferGames(selectedIds,book.slot,moving)
+        }else if(mode==="create"){
             reader.createLibrary(titleField.text)
         }else if(mode==="restore"){
             const key=book.slot
@@ -62,7 +72,11 @@ Basic.Popup {
     Connections {
         target:reader;enabled:shelf.visible
         function onFileSelected(){shelf.close()}
-        function onImported(){shelf.close()}
+        function onImported(){if(!shelf.transferring)shelf.close()}
+        function onTransferFinished(done,text){
+            shelf.problem=text;shelf.finished=done
+            if(done)picker.cancel()
+        }
         function onEditFinished(error){if(shelf.mode==="create")shelf.problem=error}
     }
     component Field:Basic.TextField {
@@ -84,7 +98,7 @@ Basic.Popup {
             Rectangle {x:shelf.pad;y:parent.height*.5-height*.5;width:5;height:shelf.small?24:38;color:root.yellow;rotation:9}
             Column {x:shelf.pad+17;anchors.verticalCenter:parent.verticalCenter;spacing:3
                 Label {font.pixelSize:shelf.small?19:23;font.bold:true;color:"#f5f6ee"
-                    text:({list:"我的书架",edit:"管理游戏库",restore:"恢复更新前的版本",create:"新建游戏库"})[shelf.mode]}
+                    text:shelf.transferring?(shelf.mode==="list"?"选择目标库":shelf.finished?"转库结果":"作品转库"):({list:"我的书架",edit:"管理游戏库",restore:"恢复上一版",create:"新建游戏库"})[shelf.mode]}
                 Label {visible:!shelf.small;text:"L I B R A R Y   /   0 5 . 1";font.pixelSize:10;color:"#b7c0c1";font.bold:true}
             }
             Image {visible:!shelf.small&&shelf.width>345;anchors.right:exit.left;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter
@@ -99,7 +113,7 @@ Basic.Popup {
         Item {
             anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x;visible:shelf.mode==="list"
             Row {
-                id:filter;y:shelf.small?8:16;width:parent.width;spacing:8
+                id:filter;visible:!shelf.transferring;y:shelf.small?8:16;width:parent.width;spacing:8
                 Field {
                     id:search;objectName:"shelfSearch";width:parent.width-archive.width-8;maximumLength:90;leftPadding:38;rightPadding:text?40:8
                     placeholderText:shelf.slim?"库名、游戏、#编号":"搜索全部游戏库的作品、别名、标签或 #编号"
@@ -112,15 +126,17 @@ Basic.Popup {
                     hint:shelf.hiddenList?"返回书架":"已收起";width:shelf.slim?48:114;selected:shelf.hiddenList
                     onClicked:{shelf.hiddenList=!shelf.hiddenList;search.clear();delay.stop();shelf.refresh()}}
             }
+            Label {visible:shelf.transferring;width:parent.width;anchors.top:filter.top;height:46;font.bold:true
+                text:"已选 "+shelf.selectedIds.length+" 部  /  "+(reader.localTitle||catalog.profile.title)}
             Timer {id:delay;interval:220;onTriggered:shelf.refresh()}
             Label {id:status;anchors.top:filter.bottom;width:parent.width;height:shelf.small?27:38;color:root.dim;font.pixelSize:13
-                text:reader.scanning||delay.running?"正在查找…":search.text?"匹配 "+books.count+" 项 · 每库最多显示 30 部":
+                text:shelf.transferring?"请选择已打开过的其他游戏库。":reader.scanning||delay.running?"正在查找…":search.text?"匹配 "+books.count+" 项 · 每库最多显示 30 部":
                     (shelf.hiddenList?"已收起  ":"本机游戏库  ")+books.count}
             ListView {
                 id:books;objectName:"shelfList"
                 anchors.top:status.bottom;anchors.bottom:parent.bottom;anchors.bottomMargin:6
                 width:parent.width;clip:true;spacing:8;cacheBuffer:root.lite?0:124
-                boundsBehavior:Flickable.StopAtBounds;model:reader.libraries
+                boundsBehavior:Flickable.StopAtBounds;model:shelf.transferring?reader.libraries.filter(r=>!r.active&&r.allowed):reader.libraries
                 enabled:!reader.busy&&!reader.scanning&&!delay.running
                 Basic.ScrollBar.vertical:Basic.ScrollBar {}
                 delegate:Rectangle {
@@ -132,9 +148,9 @@ Basic.Popup {
                     border.color:openBook.visualFocus?root.ink:row.active&&!hit?root.dim:root.line
                     Rectangle {visible:tile.row.active&&!tile.hit;x:1;y:1;width:4;height:parent.height-2;color:root.yellow}
                     Basic.AbstractButton {
-                        id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit?0:50
+                        id:openBook;objectName:"shelfEntry_"+tile.row.slot;hoverEnabled:true;anchors.fill:parent;anchors.rightMargin:tile.hit||shelf.transferring?0:50
                         text:tile.hit?tile.row.game:tile.row.title
-                        onClicked:shelf.choose(tile.row.slot,tile.row.gameId||"")
+                        onClicked:shelf.choose(tile.row)
                         HoverHandler {cursorShape:Qt.PointingHandCursor}
                     }
                     Rectangle {
@@ -173,13 +189,13 @@ Basic.Popup {
                             text:tile.hit?tile.row.title:(tile.row.count<0?"待打开":tile.row.count+" 部")+"  /  "+(shelf.slim&&tile.row.keeper?tile.row.keeper:tile.row.date+(!shelf.slim&&tile.row.keeper?"   ·   "+tile.row.keeper:""))}
                         Label {width:parent.width;font.pixelSize:13;color:root.dim;visible:!tile.hit&&!!text;text:tile.row.about||""}
                     }
-                    Command {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;visible:!tile.hit
+                    Command {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;visible:!tile.hit&&!shelf.transferring
                         symbol:"more";hint:"管理 "+tile.row.title;width:48;height:48;flat:true;onClicked:shelf.modify(tile.row)}
-                    Glyph {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:tile.hit;symbol:"chevronR";ink:root.dim;width:16}
+                    Glyph {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:tile.hit||shelf.transferring;symbol:"chevronR";ink:root.dim;width:16}
                 }
                 Label {anchors.centerIn:parent;width:parent.width-12;wrapMode:Text.Wrap;color:root.dim;horizontalAlignment:Text.AlignHCenter
                     visible:books.count===0&&!reader.scanning&&!delay.running
-                    text:search.text?"没有匹配结果，试试其他名称或编号。":shelf.hiddenList?"没有收起的游戏库。":"书架还是空的，导入一个 .mmcards 开始吧。"}
+                    text:shelf.transferring?"没有可用的目标库。请先在书架导入或打开另一个库。":search.text?"没有匹配结果，试试其他名称或编号。":shelf.hiddenList?"没有收起的游戏库。":"书架还是空的，导入一个 .mmcards 开始吧。"}
             }
         }
         Flickable {
@@ -188,11 +204,32 @@ Basic.Popup {
             Basic.ScrollBar.vertical:Basic.ScrollBar {}
             onVisibleChanged:contentY=0
             Column {id:form;width:parent.width-8;y:16;spacing:10
-                Caption {text:shelf.mode==="create"?"游戏库名称":shelf.book.title||"";font.pixelSize:18}
-                Label {width:parent.width;wrapMode:Text.Wrap;color:root.dim;lineHeight:1.3
-                    text:shelf.mode==="restore"?"将恢复上一次导入更新前的内容。当前版本会成为新备份，原始卡片包不变。":
+                Column {visible:shelf.transferring;width:parent.width;spacing:14
+                    Row {width:parent.width;spacing:10
+                        Column {width:(parent.width-44)/2;spacing:6
+                            Label {text:"原库  /  已选 "+shelf.selectedIds.length+" 部";font.pixelSize:12;color:root.dim}
+                            Caption {text:reader.localTitle||catalog.profile.title;width:parent.width;elide:Text.ElideRight;font.pixelSize:shelf.slim?16:19}
+                        }
+                        Glyph {width:24;anchors.verticalCenter:parent.verticalCenter;symbol:"chevronR";ink:root.dim}
+                        Column {width:(parent.width-44)/2;spacing:6
+                            Label {text:"目标库  /  "+(shelf.book.count||0)+" 部";font.pixelSize:12;color:root.dim}
+                            Caption {text:shelf.book.title||"";width:parent.width;elide:Text.ElideRight;font.pixelSize:shelf.slim?16:19}
+                        }
+                    }
+                    Row {visible:!shelf.finished;spacing:6;width:parent.width
+                        Command {symbol:"copy";title:"复制";width:(parent.width-6)/2;height:48;selected:!shelf.moving;onClicked:shelf.moving=false}
+                        Command {symbol:"chevronR";title:"移动";width:(parent.width-6)/2;height:48;selected:shelf.moving;onClicked:shelf.moving=true}
+                    }
+                    Label {visible:!shelf.finished;width:parent.width;wrapMode:Text.Wrap;lineHeight:1.35
+                        text:(shelf.moving?"写入并核对目标库后，从原库移除成功的作品。":"原库保留全部作品。")+"同来源同编号会跳过。"}
+                    Label {visible:!shelf.finished;width:parent.width;wrapMode:Text.Wrap;lineHeight:1.35;color:root.dim
+                        text:"作品保留独立链接，通用网盘沿用目标库。可在书架恢复上一版。原卡片包和管理端文件夹不受影响。"}
+                }
+                Caption {visible:!shelf.transferring;text:shelf.mode==="create"?"游戏库名称":shelf.book.title||"";font.pixelSize:18}
+                Label {visible:!shelf.transferring;width:parent.width;wrapMode:Text.Wrap;color:root.dim;lineHeight:1.3
+                    text:shelf.mode==="restore"?"将恢复上一次写入前的内容。当前版本会成为新备份，原始卡片包不变。":
                          shelf.mode==="create"?"新库保存在本机，可在「我的」中添加作品并导出。":"这些设置只在本机显示，留空则沿用库内资料。"}
-                Column {visible:shelf.mode!=="restore";width:parent.width;spacing:9
+                Column {visible:shelf.mode!=="restore"&&!shelf.transferring;width:parent.width;spacing:9
                     Field {id:titleField;placeholderText:shelf.mode==="create"?"输入游戏库名称":"本地显示名称";maximumLength:32}
                     Field {id:keeper;visible:shelf.mode==="edit";placeholderText:"维护者";maximumLength:32}
                     Field {id:about;visible:shelf.mode==="edit";placeholderText:"简介";maximumLength:120}
@@ -201,24 +238,24 @@ Basic.Popup {
                         Command {id:hide;symbol:"packBox";title:selected?"已收起":"收起";enabled:!shelf.book.active;width:pinned.width;height:46;onClicked:selected=!selected}}
                     Label {visible:shelf.mode==="edit";width:parent.width;wrapMode:Text.Wrap;color:root.dim
                         text:shelf.book.active?"切换到其他游戏库后，可收起此库。":"收起后可在「已收起」中找回，数据会保留。"}
-                    Command {visible:shelf.mode==="edit"&&!!shelf.book.backup;symbol:"clock";title:"恢复更新前的版本";width:parent.width;height:46;onClicked:shelf.mode="restore"}
+                    Command {visible:shelf.mode==="edit"&&!!shelf.book.backup;symbol:"clock";title:"恢复上一版";width:parent.width;height:46;onClicked:shelf.mode="restore"}
                 }
-                Label {visible:!!text;width:parent.width;wrapMode:Text.Wrap;text:shelf.problem;color:catalog.dark?"#ffabab":"#a12626"}
+                Label {visible:!!text;width:parent.width;wrapMode:Text.Wrap;text:shelf.problem;color:shelf.finished?root.ink:catalog.dark?"#ffabab":"#a12626"}
             }
         }
         Item {
             id:footer;width:parent.width;height:shelf.small?60:80;anchors.bottom:parent.bottom
             Rectangle {width:parent.width;height:1;color:root.line}
             Row {anchors.verticalCenter:parent.verticalCenter;x:shelf.pad;width:parent.width-x*2;spacing:10;enabled:!reader.busy
-                Command {visible:shelf.mode!=="list"||shelf.mobile;symbol:shelf.mode==="list"?"plus":"prev";title:shelf.mode==="list"?"新建库":"返回"
+                Command {visible:!shelf.finished&&(shelf.mode!=="list"||shelf.mobile)&&!(shelf.transferring&&shelf.mode==="list");symbol:shelf.mode==="list"?"plus":"prev";title:shelf.mode==="list"?"新建库":"返回"
                     width:Math.min(142,parent.width*.36);height:48;onClicked:{if(shelf.mode!=="list"){shelf.back();return}
                         titleField.clear();shelf.mode="create";shelf.problem="";titleField.forceActiveFocus()}}
-                Item {visible:shelf.mode==="list"&&!shelf.mobile;width:parent.width-230;height:48
+                Item {visible:shelf.mode==="list"&&!shelf.mobile&&!shelf.transferring;width:parent.width-230;height:48
                     Label {width:parent.width;height:48;color:root.dim;text:"同一库再次导入时，自动保留更新前的版本。"}}
-                ShareAction {endSymbol:shelf.mode==="list"?"plus":"check";width:shelf.mode==="list"&&!shelf.mobile?218:parent.width-Math.min(142,parent.width*.36)-12;height:48
-                    text:reader.busy?"处理中…":shelf.mode==="list"?"导入 / 在线更新":shelf.mode==="create"?"创建并打开":shelf.mode==="restore"?"确认恢复":"保存设置"
+                ShareAction {endSymbol:shelf.transferring?"check":shelf.mode==="list"?"plus":"check";width:(shelf.finished||shelf.transferring&&shelf.mode==="list")?parent.width:shelf.mode==="list"&&!shelf.mobile?218:parent.width-Math.min(142,parent.width*.36)-12;height:48
+                    text:reader.busy?"处理中…":shelf.finished?"完成":shelf.transferring?(shelf.mode==="list"?"返回选择作品":(shelf.moving?"确认移动 ":"确认复制 ")+shelf.selectedIds.length+" 部"):shelf.mode==="list"?"导入 / 在线更新":shelf.mode==="create"?"创建并打开":shelf.mode==="restore"?"确认恢复":"保存设置"
                     enabled:shelf.mode!=="create"||!!titleField.text.trim();opacity:enabled?1:.5
-                    onClicked:{if(shelf.mode==="list"){shelf.close();reader.open()}else shelf.apply()}}
+                    onClicked:{if(shelf.finished||shelf.transferring&&shelf.mode==="list"){shelf.close();return}if(shelf.mode==="list"){shelf.close();reader.open()}else shelf.apply()}}
             }
         }
     }

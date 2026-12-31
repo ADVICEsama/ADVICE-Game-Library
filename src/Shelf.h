@@ -67,7 +67,7 @@ struct Shelf {
     }
     // Use the same device-protected codec as the offline copy. Reading the
     // shelf does not unpack covers, descriptions or any of the main archives.
-    static QByteArray readIndex(const QString &file){
+    static cards::Index readLocal(const QString &file){
         QFile f(file);
         if(!f.open(QIODevice::ReadOnly)||f.size()<13||f.size()>cards::limit+1024*1024)return {};
         auto bytes=f.readAll();
@@ -77,8 +77,26 @@ struct Shelf {
         auto key=cards::protect(bytes.mid(12,n),false);
         const auto wipe=qScopeGuard([&]{key.fill(0);});
         if(key.size()!=32)return {};
-        try{return cards::unpack(bytes.mid(12+n),{},&key).value("data/games.js");}
+        try{return cards::unpack(bytes.mid(12+n),{},&key);}
         catch(...){return {};}
+    }
+    static QByteArray readIndex(const QString &file){return readLocal(file).value("data/games.js");}
+    static QJsonObject document(const cards::Index &entries){
+        auto js=entries.value("data/games.js").trimmed();
+        if(js.endsWith(';'))js.chop(1);
+        return QJsonDocument::fromJson(js.mid(js.indexOf('=')+1)).object();
+    }
+    static void validate(const QJsonObject &doc,const cards::Index &entries){
+        const auto games=doc["games"].toArray();
+        cards::ensure(doc["games"].isArray()&&games.size()<=50000);
+        for(auto game:games){
+            const auto obj=game.toObject();
+            cards::ensure(!obj["id"].toString().isEmpty()&&!obj["name"].toString().isEmpty());
+            for(auto field:{"thumb","full"}){
+                const auto ref=obj["cover"].toObject()[field].toString();
+                cards::ensure(ref.isEmpty()||entries.contains(ref));
+            }
+        }
     }
     static void writeIndex(const QString &file,const QJsonDocument &json){
         mobile::write(file,{{"data/games.js",json.toJson(QJsonDocument::Compact)}},{});
@@ -158,13 +176,13 @@ struct Shelf {
             if(meta.value("archived").toBool()!=archived)continue;
             const bool ready=meta.value("indexStamp").toString()==cardserver::stamp(file);
             auto item=ready?QJsonDocument::fromJson(readIndex(file+".mini")).object().toVariantMap():QVariantMap{};
-            const bool allowed=meta.value("consented").toBool();
+            const bool allowed=ready&&meta.value("consented").toBool();
             if(!allowed){item.remove("image");item.remove("about");}
             if(item.isEmpty()){item["title"]="本地游戏库";item["about"]="打开后重建索引";item["count"]=-1;}
             const auto labels=QJsonDocument::fromJson(readIndex(file+".labels")).object();
             item["labels"]=labels.toVariantMap();
             for(auto k:{"title","keeper","about"})if(!labels[k].toString().isEmpty())item[k]=labels[k].toString();
-            item["slot"]=slot(file);item["active"]=file==current;
+            item["allowed"]=allowed;item["slot"]=slot(file);item["active"]=file==current;
             item["pin"]=meta.value("pinned").toBool();
             item["backup"]=QFileInfo(file+".previous").isFile();
             const auto date=QFileInfo(file).lastModified();

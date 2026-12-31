@@ -3,7 +3,7 @@
 #include "CardPack.h"
 #include "CardServer.h"
 #include "MobileCards.h"
-#include "Shelf.h"
+#include "Transfer.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -52,7 +52,7 @@ class Reader final: public QObject{
     QThread *scanner=nullptr;
     Catalog &model;
     CardImages *provider;
-    QString selected,cache,file,message,serverAddress;
+    QString selected,cache,file,message,serverAddress,loadedStamp;
     bool restoring=false,autoLoad=false,accepted=false,visible=false,busy=false,high=true,unlocked=false,testing=false;
     QTimer poll;
     QThread *worker=nullptr;
@@ -63,6 +63,7 @@ class Reader final: public QObject{
     mobile::Selection selection;
     void rememberActive(){
         if(testing)return;
+        loadedStamp=cardserver::stamp(cache);
         shelf.activate(cache);
         QSettings meta(cache+".ini",QSettings::IniFormat);
         meta.setValue("consented",accepted);meta.setValue("archived",false);
@@ -156,15 +157,25 @@ class Reader final: public QObject{
 #ifdef Q_OS_WIN
         pendingExport.clear();
 #endif
-        worker=QThread::create([job,id,values,remove,uri,password,exporting,plain,chosen=selection,path=output,newTitle]{
+        worker=QThread::create([job,id,values,remove,uri,password,exporting,plain,chosen=selection,path=output,newTitle,store=shelf,expected=loadedStamp]{
             try{
+                QDir().mkpath(QFileInfo(store.home).absolutePath());
+                QLockFile lock(store.home+".shelf.lock");
+                if(!exporting){
+                    if(!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库。");
+                    if(!expected.isEmpty()&&newTitle.isEmpty()&&cardserver::stamp(path)!=expected)
+                        throw QStringLiteral("本库已在其他窗口更新，请重新打开。");
+                }
                 if(exporting&&values.contains("drives"))job->doc["drives"]=storage::normalize(QJsonObject::fromVariantMap(values.value("drives").toMap()));
                 if(!exporting&&newTitle.isEmpty())mobile::update(job->doc,job->files,id,values,remove,uri,chosen);
                 job->json=mobile::payload(job->doc);
                 job->files["data/games.js"]=job->json;
                 mobile::write(path,job->files,password,plain);
                 job->files.remove("data/games.js");
-                if(!exporting)Shelf::index(path,job->doc,job->files,true);
+                if(!exporting){
+                    QSettings(path+".ini",QSettings::IniFormat).setValue("modified",true);
+                    Shelf::index(path,job->doc,job->files,true);
+                }
             }catch(const QString &why){job->error=why;}catch(...){job->error="保存未完成，请检查剩余空间。";}
         });
         connect(worker,&QThread::finished,this,[this,job,exporting,output,newTitle]{
@@ -379,6 +390,36 @@ public:
             scan(shelfQuery,archived);
         }catch(...){shelfError="未能保存书架设置，请检查可用空间。";emit shelfChanged();}
     }
+    Q_INVOKABLE void transferGames(QStringList ids,QString slot,bool move){
+        if(testing||!canSaveAs()||busy||editing||ids.isEmpty()||ids.size()>50000){
+            emit transferFinished(false,"请先打开书架内的游戏库并选择作品。");return;
+        }
+        auto task=std::make_shared<Transfer>();task->source=document;
+        {QReadLocker guard(&provider->lock);task->files=provider->images;}
+        busy=true;emit changed();
+        worker=QThread::create([task,store=shelf,from=cache,to=shelf.path(slot),expected=loadedStamp,ids,move]{
+            try{task->run(store,from,to,expected,ids,move);}
+            catch(const QString &why){task->error=why;}
+            catch(...){task->error="转库未完成，请检查可用空间。";}
+        });
+        connect(worker,&QThread::finished,this,[this,task]{
+            worker->deleteLater();worker=nullptr;busy=false;
+            if(task->moved){
+                document=task->source;
+                {QWriteLocker guard(&provider->lock);provider->images.swap(task->files);}
+                model.parseDocument("image://cards/"+Shelf::fresh()+"/",document,false);
+                loadedStamp=cardserver::stamp(cache);emit imported();
+            }
+            emit changed();
+            QString text=task->error;
+            if(text.isEmpty()){
+                text=QString(task->moved?"已移动 %1 部":"已复制 %1 部").arg(task->count);
+                if(task->skipped)text+=QString("。同来源同编号跳过 %1 部，原库保留 %2").arg(task->skipped).arg(task->conflicts.join("、"));
+            }else if(task->copied)text="目标库已写入，原库保留。"+text;
+            emit transferFinished(task->copied,text);
+        });
+        worker->start(QThread::LowPriority);
+    }
     Q_INVOKABLE void createLibrary(QString name){
         name=name.simplified().left(32);
         if(testing||name.isEmpty()||!accepted||busy||editing)return;
@@ -449,20 +490,9 @@ private:
                 if(!plain&&!encrypted.startsWith("MMCARDS1"))throw QStringLiteral("请选择有效的 .mmcards 游戏卡片包");
                 if(!plain&&password.isEmpty()&&key.size()!=32)throw QStringLiteral("该卡片包已加密，请输入原密码。");
                 *data=cards::unpack(encrypted,password,&key);
-                auto json=data->value("data/games.js").trimmed();
-                if(json.endsWith(';'))json.chop(1);
-                auto doc=QJsonDocument::fromJson(json.mid(json.indexOf('=')+1)).object();
+                auto doc=Shelf::document(*data);
+                Shelf::validate(doc,*data);
                 *raw=doc;
-                auto games=doc["games"].toArray();
-                cards::ensure(doc["games"].isArray()&&games.size()<=50000);
-                for(auto game:games){
-                    const auto obj=game.toObject();
-                    cards::ensure(!obj["id"].toString().isEmpty()&&!obj["name"].toString().isEmpty());
-                    for(auto field:{"thumb","full"}){
-                        auto ref=obj["cover"].toObject()[field].toString();
-                        cards::ensure(ref.isEmpty()||data->contains(ref));
-                    }
-                }
                 if(test)return;
                 const bool newIdentity=fork||(!local&&Shelf::identity(doc).isEmpty());
                 if(newIdentity){
@@ -523,6 +553,7 @@ signals:
     void changed();
     void imported();
     void shelfChanged();
+    void transferFinished(bool copied,QString text);
     void gameRequested(QString gameId);
     void fileSelected();
     void editFinished(QString error);

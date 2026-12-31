@@ -53,7 +53,7 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(shelf.target(a)!=shelf.home||!catalog.property("history").toStringList().isEmpty())return 238;
         reader.configure("home",true,false,"海港收藏馆","馆长","沿海城市的故事与冒险");
         if(!pump()||rows().size()!=2||!rows()[0].toMap()["pin"].toBool())return 225;
-        if(!QMetaObject::invokeMethod(win,"openShelf")||!pump(420))return 226;
+        if(!QMetaObject::invokeMethod(win,"openShelf",Q_ARG(QVariant,QVariant()))||!pump(420))return 226;
         auto popup=win->findChild<QObject*>("libraryShelf");
         auto search=win->findChild<QObject*>("shelfSearch");
         if(!popup||!popup->property("opened").toBool()||!search||!win->grabWindow().save(prefix+".png"))return 227;
@@ -64,8 +64,9 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!pump()||rows().size()!=1||rows()[0].toMap()["gameId"]!="G0")return 229;
         qInfo()<<"shelf-search-ms"<<timer.elapsed();
         pump(80);
-        const auto entry=[](auto &self,QQuickItem *node)->QQuickItem*{
-            if(node->objectName()=="shelfEntry_home"&&node->isVisible())return node;
+        QString targetButton="shelfEntry_home";
+        const auto entry=[&](auto &self,QQuickItem *node)->QQuickItem*{
+            if(node->objectName()==targetButton&&node->isVisible())return node;
             for(auto child:node->childItems())if(auto hit=self(self,child))return hit;
             return nullptr;
         };
@@ -100,6 +101,32 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!importSample(legacy)||shelf.files().size()!=5)return 242;
         catalog.favorite(0);
         if(!importSample(legacy)||shelf.files().size()!=6||catalog.tile(0)["favorite"].toBool())return 243;
+        reader.switchLibrary("home",{},false);
+        if(!pump(350)||catalog.librarySize()!=2200)return 245;
+        const auto target=Shelf::identity(b),dest=shelf.path(target);
+        const QVariant copyIds=QVariantList{"G0","G40"};
+        if(!QMetaObject::invokeMethod(win,"openShelf",Q_ARG(QVariant,copyIds))||!pump(450))return 246;
+        targetButton="shelfEntry_"+target;
+        button=entry(entry,win->contentItem());
+        popup=win->findChild<QObject*>("libraryShelf");
+        if(!button||!popup||!QMetaObject::invokeMethod(button,"clicked")||!pump(250)
+           ||popup->property("mode")!="transfer"||!win->grabWindow().save(prefix+"-transfer.png"))return 247;
+        timer.restart();
+        if(!QMetaObject::invokeMethod(popup,"apply")||!pump()||!popup->property("finished").toBool())return 248;
+        qInfo()<<"shelf-copy-ms"<<timer.restart();
+        const auto count=[](const QString &file){return Shelf::document(Shelf::readLocal(file))["games"].toArray().size();};
+        if(count(dest)!=37||count(shelf.home)!=2200)return 249;
+        QMetaObject::invokeMethod(popup,"close");pump(260);
+        timer.restart();
+        reader.transferGames({"G0","G40","G41"},target,true);
+        if(!pump()||count(dest)!=38||count(shelf.home)!=2199||count(shelf.home+".previous")!=2200
+            ||count(dest+".previous")!=37||catalog.locate("G41")>=0||catalog.locate("G40")<0)return 250;
+        qInfo()<<"shelf-move-ms"<<timer.restart();
+        const auto blocked=shelf.home+".previous";
+        if(!QFile::rename(blocked,blocked+".save")||!QDir().mkdir(blocked))return 251;
+        reader.transferGames({"G42"},target,true);
+        if(!pump()||count(dest)!=39||count(shelf.home)!=2199||catalog.locate("G42")<0)return 252;
+        if(!QDir().rmdir(blocked)||!QFile::rename(blocked+".save",blocked))return 253;
         qInfo()<<"shelf tests passed";return 0;
     }catch(const QString &s){qWarning()<<s;return 237;}
 }
