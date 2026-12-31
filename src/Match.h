@@ -1,12 +1,14 @@
 #pragma once
 #include "Duplicates.h"
 #include "WorkFields.h"
+#include "Transfer.h"
 
 struct Match {
     struct Entry {
         Duplicates::Hit hit;
         QString file,stamp,image;
-        QJsonObject game;
+        QJsonObject game,raw;
+        QString identity;
         void verify() const{
             QSettings meta(file+".ini",QSettings::IniFormat);
             if(stamp.isEmpty()||meta.value("archived").toBool()||!meta.value("consented").toBool()
@@ -18,10 +20,12 @@ struct Match {
             const auto files=Shelf::readLocal(file);
             const auto doc=Shelf::document(files);
             Shelf::validate(doc,files);
+            identity=Shelf::identity(doc);
             for(QJsonValue record:doc["games"].toArray()){
                 if(record["id"].toString()!=hit.id)continue;
                 if(!game.isEmpty())throw QStringLiteral("库内存在重复的作品 ID，无法对比。");
-                game=workfields::display(record.toObject(),doc["sources"].toObject());
+                raw=record.toObject();
+                game=workfields::display(raw,doc["sources"].toObject());
                 auto artwork=files.value(record["cover"]["thumb"].toString());
                 if(artwork.isEmpty())artwork=files.value(record["cover"]["full"].toString());
                 if(!artwork.isEmpty())image=Shelf::preview(artwork);
@@ -33,6 +37,31 @@ struct Match {
             return {{"library",hit.library},{"name",hit.title},{"number",hit.number},{"image",image}};
         }
     };
+    static bool hasCover(const QJsonObject &g){
+        return !g["cover"]["thumb"].toString().isEmpty()||!g["cover"]["full"].toString().isEmpty();
+    }
+    static QJsonObject combine(const QJsonObject &keep,const QJsonObject &other){
+        auto g=keep;
+        for(auto key:{"summary","note","website","remoteCover","rating","recommended"})
+            if(keep[key].toVariant().toString().trimmed().isEmpty()&&!other[key].toVariant().toString().trimmed().isEmpty())
+                g[key]=other[key];
+        if(!hasCover(keep)&&hasCover(other))g["cover"]=other["cover"];
+        if(!keep.contains("download")&&other["download"]["custom"].toBool())g["download"]=other["download"];
+        for(auto key:{"aliases","genres","styles","features","themes","extraTags","links","previewUrls","platforms"}){
+            auto list=keep[key].toArray(),extra=other[key].toArray();
+            if(key==QLatin1String("aliases")&&keep["name"]!=other["name"])extra.append(other["name"]);
+            if(key==QLatin1String("platforms")){
+                if(list.isEmpty())list.append("pc");
+                if(extra.isEmpty())extra.append("pc");
+            }
+            const auto size=list.size();
+            QSet<QJsonValue> seen;
+            for(QJsonValue x:list)seen.insert(x);
+            for(QJsonValue x:extra)if(!seen.contains(x)){seen.insert(x);list.append(x);}
+            if(list.size()!=size)g[key]=list;
+        }
+        return g;
+    }
     Entry a,b;
     QVariantMap view;
     QString error;
@@ -56,6 +85,8 @@ struct Match {
             entry->load();
         }
         view={{"a",a.summary()},{"b",b.summary()},{"choices",choices},{"other",other},{"index",index},
+              {"intoA",workfields::rows(a.game,combine(a.game,b.game),true)},
+              {"intoB",workfields::rows(b.game,combine(b.game,a.game),true)},
               {"fields",workfields::rows(a.game,b.game,false,a.image!=b.image)}};
     }
 };

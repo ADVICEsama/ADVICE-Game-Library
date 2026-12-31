@@ -124,7 +124,7 @@ Basic.Popup {
             details.contentY=0
         }
         function onFileSelected(){shelf.close()}
-        function onImported(){if(!shelf.transferring)shelf.close()}
+        function onImported(){if(!shelf.transferring&&!shelf.inspecting)shelf.close()}
         function onLibraryProgress(slot,text,updated){
             for(let i=0;i<hosts.count;++i){
                 let row=hosts.itemAt(i)
@@ -287,7 +287,11 @@ Basic.Popup {
         }
         Loader {id:pairLoader;anchors.top:banner.bottom;anchors.bottom:parent.bottom;width:parent.width
             active:shelf.inspecting;source:active?"MatchPane.qml":""
-            onLoaded:item.leave.connect(function(){reader.releasePair();shelf.mode="duplicates"})
+            onLoaded:item.leave.connect(function(refresh){
+                reader.releasePair()
+                if(refresh)shelf.compareLibraries(shelf.byNumber)
+                else shelf.mode="duplicates"
+            })
         }
         Flickable {
             id:details;anchors.top:banner.bottom;anchors.bottom:footer.top;x:shelf.pad;width:parent.width-2*x

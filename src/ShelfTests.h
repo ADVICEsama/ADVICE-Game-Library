@@ -96,6 +96,8 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         auto view=win->findChild<QObject*>("matchPane");
         if(!view||view->property("pair").toMap()["fields"].toList().size()<6
            ||!pump(160)||!win->grabWindow().save(prefix+"-pair.png"))return 282;
+        if(!QMetaObject::invokeMethod(view,"plan",Q_ARG(QVariant,QVariant(true)))||!pump(140)
+           ||!win->grabWindow().save(prefix+"-merge.png")||!QMetaObject::invokeMethod(popup,"back"))return 284;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||popup->property("mode")!="duplicates")return 283;
         if(!QMetaObject::invokeMethod(popup,"back")||!pump()||rows().size()!=2)return 276;
         QSettings(shelf.home+".ini",QSettings::IniFormat).setValue("consented",false);
@@ -317,6 +319,54 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         if(!move.moved||cover["thumb"]!=cover["full"]||copied.value(cover["full"].toString())!="first"
            ||copied.value(ref)!="second"||Shelf::readLocal(one).value(ref)!="first")return 264;
         qInfo()<<"shelf batch sync checked"<<requests<<"applied"<<applied;
+        QMetaObject::invokeMethod(popup,"close");pump(200);
+        auto aa=pack("车站","原作",1),bb=pack("书店","再版",1);
+        auto ag=aa["games"][0].toObject(),bg=bb["games"][0].toObject();
+        ag["legacyId"]=bg["legacyId"]="00001";
+        ag["summary"]="保留原简介";ag["platforms"]=QJsonArray{"android"};
+        bg["summary"]="另一份简介";bg["note"]="补充评价";bg["genres"]=QJsonArray{"冒险","剧情"};
+        aa["games"]=QJsonArray{ag};bb["games"]=QJsonArray{bg};
+        if(!importSample(bb)||!importSample(aa))return 285;
+        const auto pa=shelf.target(aa),pb=shelf.target(bb);
+        const auto oldA=contents(pa),oldB=contents(pb);
+        auto inspectA=[&](){
+            reader.scanDuplicates(true);
+            if(!pump())return false;
+            for(auto r:rows())if(r.toMap()["number"]=="00001"&&r.toMap()["game"]=="原作"){
+                reader.comparePair(r.toMap()["matchIndex"].toInt(),0);
+                return pump();
+            }
+            return false;
+        };
+        if(!inspectA())return 286;
+        QSettings(pb+".ini",QSettings::IniFormat).setValue("consented",false);
+        reader.resolvePair(false,false,true);
+        if(!pump()||contents(pb)!=oldB||contents(pa)!=oldA)return 287;
+        QSettings(pb+".ini",QSettings::IniFormat).setValue("consented",true);
+        if(!inspectA())return 288;
+        reader.resolvePair(false,true,false);
+        if(!pump()||contents(pa+".previous")!=oldA||contents(pb)!=oldB)return 289;
+        const auto combined=Shelf::document(Shelf::readLocal(pa))["games"][0].toObject();
+        if(combined["name"]!="原作"||combined["note"]!="补充评价"||combined["summary"]!="保留原简介"
+           ||combined["aliases"].toArray()!=QJsonArray{"再版"}||combined["genres"].toArray().size()!=2
+           ||combined["platforms"].toArray().size()!=2||!inspectA())return 290;
+        reader.resolvePair(true,false,true);
+        if(!pump()||contents(pb)!=oldB||count(pa)!=0||count(pa+".previous")!=1||catalog.librarySize()!=0)return 291;
+        // A cover shared by two records must survive removal on the source side.
+        auto extra=bg;extra["id"]="sibling";extra["legacyId"]="00002";
+        bg["cover"]=extra["cover"]=QJsonObject{{"thumb",ref},{"full",ref}};
+        bb["games"]=QJsonArray{bg,extra};
+        auto seed=[&](const QString &path,const QJsonObject &doc,QByteArray bytes){
+            cards::Index data{{"data/games.js",mobile::payload(doc)},{ref,bytes}};
+            mobile::write(path,data,{});Shelf::index(path,doc,data,true);
+        };
+        seed(pa,aa,"first");seed(pb,bb,"second");
+        if(!inspectA())return 292;
+        reader.resolvePair(false,true,true);
+        if(!pump()||count(pb)!=1||count(pb+".previous")!=2||count(pa)!=1)return 293;
+        auto finalA=Shelf::readLocal(pa);
+        auto photo=Shelf::document(finalA)["games"][0]["cover"]["thumb"].toString();
+        if(photo==ref||finalA.value(photo)!="second"||finalA.value(ref)!="first"||Shelf::readLocal(pb).value(ref)!="second")return 294;
         qInfo()<<"shelf tests passed";return 0;
     }catch(const QString &s){qWarning()<<s;return 237;}
 }

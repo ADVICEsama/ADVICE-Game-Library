@@ -4,21 +4,35 @@ import QtQuick.Controls.Basic as Basic
 Item {
     id:pane
     objectName:"matchPane"
-    signal leave()
+    signal leave(bool refresh)
+    property bool planning:false
+    property bool merging:false
+    property bool useB:false
+    property bool removeOther:false
+    property bool finished:false
+    readonly property var changes:ready?(useB?pair.intoB:pair.intoA):[]
+    function plan(merge){
+        merging=merge;removeOther=!merge;useB=false;planning=true
+    }
     property var pair:({})
     property string problem:""
     property bool different:false
     readonly property bool narrow:width<610
-    readonly property bool shortView:height<385
+    readonly property bool shortView:height<410
     readonly property int pad:narrow?16:26
     readonly property bool ready:!!pair.a&&!problem
     function show(index,other){
         problem="";pair={};different=false
         reader.comparePair(index,other)
     }
-    function back(){if(!reader.busy)leave()}
+    function back(){
+        if(reader.busy)return
+        if(planning){planning=false;return}
+        leave(finished||!!problem)
+    }
     Connections {
         target:reader
+        function onPairSaved(written,text){pane.planning=false;pane.finished=written;pane.problem=text}
         function onPairReady(result,error){pane.pair=result;pane.problem=error}
     }
     Column {
@@ -46,7 +60,7 @@ Item {
                 }
             }
         }
-        Row {width:parent.width;spacing:6
+        Row {width:parent.width;spacing:6;visible:!pane.planning
             Action {width:pane.pair.choices>1?Math.round(parent.width*.45):parent.width;height:44
                 text:pane.different?"显示全部":"只看差异";selected:pane.different;onClicked:pane.different=!pane.different}
             Command {visible:pane.pair.choices>1;width:parent.width-parent.children[0].width-6;height:44;symbol:"packSwap"
@@ -55,16 +69,60 @@ Item {
         }
     }
     WorkDiff {
-        id:diff;visible:pane.ready;anchors.top:head.bottom;anchors.topMargin:8;anchors.bottom:actions.top
+        id:diff;visible:pane.ready&&!pane.planning;anchors.top:head.bottom;anchors.topMargin:8;anchors.bottom:actions.top
         x:pane.pad;width:parent.width-2*x
         model:pane.ready?(pane.different?pane.pair.fields.filter(f=>f.changed):pane.pair.fields):[]
     }
-    Label {visible:!pane.ready||diff.count===0;text:pane.problem||(reader.busy?"正在读取两份作品…":"可对比的资料相同。")
+    Column {
+        id:options;visible:pane.planning;anchors.top:head.bottom;anchors.topMargin:8
+        x:pane.pad;width:parent.width-2*x;spacing:7
+        Row {width:parent.width;spacing:8
+            Repeater {model:["A","B"]
+                Action {required property int index;required property string modelData
+                    width:(options.width-8)/2;height:44;enabled:!reader.busy
+                    text:(pane.merging?"合并至 ":"只保留 ")+modelData
+                    selected:pane.useB===(index===1)
+                    onClicked:pane.useB=index===1}
+            }
+        }
+    }
+    WorkDiff {
+        visible:pane.planning;anchors.top:options.bottom;anchors.topMargin:6;anchors.bottom:actions.top
+        x:pane.pad;width:parent.width-2*x;leftLabel:"原有";rightLabel:"合并后"
+        model:pane.planning&&pane.merging?pane.changes:[]
+        header:Column {
+            width:parent.width-8;spacing:6
+            Label {width:parent.width;wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.2;font.bold:true
+                text:!pane.ready?"":(pane.merging?"写入":"保留")+"「"+(pane.useB?pane.pair.b:pane.pair.a).library+"」的《"+(pane.useB?pane.pair.b:pane.pair.a).name+"》"}
+            Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:!pane.merging?"同名或同编号也可能是不同作品，请核对后再移除。":pane.changes.length?
+                    "补齐空项，合并标签、平台、别名和链接。冲突时沿用所选版本。":"当前版本已包含可合并的资料，可换另一份或返回。"}
+            Action {visible:pane.merging&&pane.changes.length>0;selected:pane.removeOther;enabled:!reader.busy
+                text:(pane.removeOther?"☑  ":"☐  ")+"合并成功后移除另一份";width:parent.width;height:44
+                onClicked:pane.removeOther=!pane.removeOther}
+            Label {visible:pane.removeOther&&pane.ready;width:parent.width;font.bold:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:!pane.ready?"":"将从「"+(pane.useB?pane.pair.a:pane.pair.b).library+"」移除《"+(pane.useB?pane.pair.a:pane.pair.b).name+"》"}
+            Label {width:parent.width;color:root.dim;wrapMode:Text.Wrap;elide:Text.ElideNone
+                text:"只改本机书架，写入前会替换该库的上一版备份。"}
+            Item {height:2;width:1}
+        }
+    }
+    Label {visible:!pane.ready||(!pane.planning&&diff.count===0);text:pane.problem||(reader.busy?"正在读取两份作品…":"可对比的资料相同。")
         width:parent.width-2*pane.pad;anchors.horizontalCenter:parent.horizontalCenter;y:pane.ready?head.y+head.height+16:parent.height*.35
-        horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;color:root.dim}
+        horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideNone;color:root.dim}
     Item {
         id:actions;anchors.bottom:parent.bottom;width:parent.width;height:pane.shortView?60:76
         Rectangle {width:parent.width;height:1;color:root.line}
-        Command {symbol:"prev";title:"返回查重";width:150;height:48;anchors.centerIn:parent;enabled:!reader.busy;onClicked:pane.back()}
+        Row {
+            anchors.centerIn:parent;spacing:6;width:Math.min(550,parent.width-2*pane.pad)
+            enabled:!reader.busy
+            Action {height:46;width:pane.ready?(pane.planning?parent.width*.32:(parent.width-12)/3):parent.width
+                text:pane.planning?"取消":pane.ready?"返回":"返回查重";onClicked:pane.back()}
+            Action {visible:pane.ready&&!pane.planning;width:(parent.width-12)/3;height:46;text:"保留一份";onClicked:pane.plan(false)}
+            Action {visible:pane.ready;height:46;width:pane.planning?parent.width*.68-6:(parent.width-12)/3
+                enabled:!pane.planning||!pane.merging||pane.changes.length>0;selected:true
+                text:reader.busy?"处理中…":!pane.planning?"合并信息":pane.merging?(pane.removeOther?"合并并移除":"确认合并"):"确认移除 "+(pane.useB?"A":"B")
+                onClicked:if(!pane.planning)pane.plan(true);else reader.resolvePair(pane.useB,pane.merging,pane.removeOther)}
+        }
     }
 }

@@ -5,7 +5,7 @@
 #include "MobileCards.h"
 #include "Transfer.h"
 #include "Delta.h"
-#include "Match.h"
+#include "Resolve.h"
 #include <QQuickImageProvider>
 #include <QImageReader>
 #ifdef Q_OS_WIN
@@ -417,6 +417,37 @@ public:
         });
         worker->start(QThread::LowPriority);
     }
+    Q_INVOKABLE void resolvePair(bool useB,bool merge,bool remove){
+        if(busy)return;
+        if(!match||scanning||editing||testing||!accepted||(!merge&&!remove)){
+            emit pairSaved(false,"对比已过期，请返回重新查重。");return;
+        }
+        auto job=std::make_shared<Resolution>();
+        busy=true;emit changed();
+        worker=QThread::create([job,pair=match,store=shelf,current=cache,useB,merge,remove]{
+            try{job->run(store,useB?pair->b:pair->a,useB?pair->a:pair->b,merge,remove,current);}
+            catch(const QString &reason){job->error=reason;}
+            catch(...){job->error="操作未完成，请检查本地可用空间。";}
+        });
+        connect(worker,&QThread::finished,this,[this,job,useB]{
+            worker->deleteLater();worker=nullptr;busy=false;match.reset();
+            if(!job->active.isEmpty()){
+                document=job->active;
+                {QWriteLocker guard(&provider->lock);provider->images.swap(job->activeFiles);}
+                model.parseDocument("image://cards/"+Shelf::fresh()+"/",document,false);
+                loadedStamp=job->stamp;emit imported();
+            }
+            emit changed();
+            const auto label=useB?QString("B"):QString("A");
+            auto text=job->error;
+            if(text.isEmpty()){
+                text=job->merged?"资料已合并至 "+label+(job->removed?"，另一份已移除。":"，另一份已保留。"):"已保留 "+label+"，另一份已移除。";
+            }else if(job->merged)text="已写入 "+label+"，另一份仍保留。"+text;
+            if(job->merged||job->removed)text+=" 可在对应库的管理页恢复上一版。";
+            emit pairSaved(job->merged||job->removed,text);
+        });
+        worker->start(QThread::LowPriority);
+    }
     Q_INVOKABLE void releasePair(){match.reset();}
     Q_INVOKABLE void duplicatePage(int index){
         if(!duplicates||scanning)return;
@@ -712,6 +743,7 @@ signals:
     void changed();
     void imported();
     void pairReady(QVariantMap result,QString error);
+    void pairSaved(bool written,QString text);
     void previewChanged();
     void shelfChanged();
     void libraryProgress(QString slot,QString text,bool updated);
