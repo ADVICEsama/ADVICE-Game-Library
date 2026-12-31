@@ -72,7 +72,9 @@ Basic.Popup {
         if(mode!=="list"){mode="list";problem="";Qt.inputMethod.hide();return}
         close()
     }
+    property string customArt:""
     function modify(entry){
+        customArt=entry.labels.image||""
         book=entry
         titleField.text=entry.labels.title||""
         keeper.text=entry.labels.keeper||""
@@ -93,7 +95,7 @@ Basic.Popup {
             const key=book.slot
             close();reader.switchLibrary(key,"",true)
         }else{
-            reader.configure(book.slot,pinned.selected,hide.selected,titleField.text,keeper.text,about.text)
+            reader.configure(book.slot,pinned.selected,hide.selected,titleField.text,keeper.text,about.text,customArt)
             if(reader.shelfError){problem=reader.shelfError;return}
             mode="list"
         }
@@ -101,6 +103,12 @@ Basic.Popup {
     onClosed:{delay.stop();reader.closeShelf();Qt.inputMethod.hide();if(reloadAfter)reader.useLast()}
     Connections {
         target:reader;enabled:shelf.visible
+        function onShelfArt(image,error){
+            if(shelf.mode!=="edit")return
+            shelf.problem=error
+            if(image)shelf.customArt=image
+            details.contentY=0
+        }
         function onFileSelected(){shelf.close()}
         function onImported(){if(!shelf.transferring)shelf.close()}
         function onLibraryProgress(slot,text,updated){
@@ -322,6 +330,24 @@ Basic.Popup {
                     text:shelf.mode==="restore"?"将恢复上一次写入前的内容。当前版本会成为新备份，原始卡片包不变。":
                          shelf.mode==="create"?"新库保存在本机，可在「我的」中添加作品并导出。":"这些设置只在本机显示，留空则沿用库内资料。"}
                 Column {visible:!shelf.syncing&&shelf.mode!=="restore"&&!shelf.transferring;width:parent.width;spacing:9
+                    Row {visible:shelf.mode==="edit"&&!!shelf.book.allowed;width:parent.width;spacing:12
+                        Rectangle {
+                            width:Math.min(174,parent.width*.43);height:100;clip:true
+                            color:catalog.dark?"#191d1e":"#e3e6de"
+                            Image {id:customPhoto;anchors.fill:parent;asynchronous:true;fillMode:Image.PreserveAspectFit
+                                source:parent.visible?(shelf.customArt||shelf.book.automatic||(shelf.book.labels?.image?"":shelf.book.image)||""):""}
+                            Caption {visible:!customPhoto.source.toString();anchors.centerIn:parent;text:(shelf.book.title||"").slice(0,1)
+                                font.pixelSize:36;horizontalAlignment:Text.AlignHCenter}
+                            Rectangle {x:0;y:0;width:50;height:20;color:root.yellow
+                                Label {anchors.centerIn:parent;text:shelf.customArt?"自定义":"自动";font.bold:true;font.pixelSize:12;color:"#202520"}}
+                        }
+                        Column {spacing:8;width:parent.width-parent.children[0].width-12
+                            Command {symbol:"cover";title:shelf.customArt?"更换封面":"选择封面";height:46;width:parent.width
+                                onClicked:{Qt.inputMethod.hide();reader.pickShelfArt()}}
+                            Command {symbol:"packSwap";title:"恢复自动";enabled:!!shelf.customArt;height:46;width:parent.width;onClicked:{shelf.customArt="";shelf.problem=""}}
+                        }
+                    }
+                    Label {visible:shelf.mode==="edit"&&!!shelf.problem;text:shelf.problem;width:parent.width;wrapMode:Text.Wrap;color:catalog.dark?"#ffabab":"#a12626"}
                     Field {id:titleField;placeholderText:shelf.mode==="create"?"输入游戏库名称":"本地显示名称";maximumLength:32}
                     Field {id:keeper;visible:shelf.mode==="edit";placeholderText:"维护者";maximumLength:32}
                     Field {id:about;visible:shelf.mode==="edit";placeholderText:"简介";maximumLength:120}
@@ -332,7 +358,7 @@ Basic.Popup {
                         text:shelf.book.active?"切换到其他游戏库后，可收起此库。":"收起后可在「已收起」中找回，数据会保留。"}
                     Command {visible:shelf.mode==="edit"&&!!shelf.book.backup;symbol:"clock";title:"恢复上一版";width:parent.width;height:46;onClicked:shelf.mode="restore"}
                 }
-                Label {visible:!!text;width:parent.width;wrapMode:Text.Wrap;text:shelf.problem;color:shelf.finished?root.ink:catalog.dark?"#ffabab":"#a12626"}
+                Label {visible:shelf.mode!=="edit"&&!!text;width:parent.width;wrapMode:Text.Wrap;text:shelf.problem;color:shelf.finished?root.ink:catalog.dark?"#ffabab":"#a12626"}
             }
         }
         Item {

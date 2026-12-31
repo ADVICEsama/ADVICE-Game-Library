@@ -57,6 +57,21 @@ inline int testShelf(QGuiApplication &app,Reader &reader,Catalog &catalog,QQuick
         auto popup=win->findChild<QObject*>("libraryShelf");
         auto search=win->findChild<QObject*>("shelfSearch");
         if(!popup||!popup->property("opened").toBool()||!search||!win->grabWindow().save(prefix+".png"))return 227;
+        const auto bPath=shelf.path(Shelf::identity(b));
+        const auto stamp=cardserver::stamp(bPath);
+        auto remoteBook=rows().last();
+        if(!QMetaObject::invokeMethod(popup,"modify",Q_ARG(QVariant,remoteBook)))return 265;
+        reader.loadShelfArt(":/app.png");
+        if(!pump(350)||!popup->property("customArt").toString().startsWith("data:image/")
+           ||!win->grabWindow().save(prefix+"-cover.png"))return 266;
+        auto chosen=popup->property("customArt").toString();
+        if(!QMetaObject::invokeMethod(popup,"apply")||!pump(220)
+           ||rows().last().toMap()["image"].toString()!=chosen||stamp!=cardserver::stamp(bPath))return 267;
+        if(!win->grabWindow().save(prefix+"-custom.png"))return 268;
+        Shelf::index(bPath,b,Shelf::readLocal(bPath),true);
+        if(shelf.browse({},false,bPath).last().toMap()["image"].toString()!=chosen)return 269;
+        reader.configure(Shelf::identity(b),false,false,{},{},{},QString());
+        if(!pump()||!rows().last().toMap()["image"].toString().isEmpty())return 270;
         search->setProperty("text","#42");
         if(!pump(450)||rows().size()!=2||!win->grabWindow().save(prefix+"-search.png"))return 228;
         QElapsedTimer timer;timer.start();

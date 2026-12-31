@@ -104,7 +104,11 @@ struct Shelf {
     static QString preview(const QByteArray &bytes){
         if(bytes.isEmpty())return {};
         QBuffer stream;stream.setData(bytes);stream.open(QIODevice::ReadOnly);
-        QImageReader r(&stream);r.setAutoTransform(true);
+        QImageReader r(&stream);
+        return preview(r);
+    }
+    static QString preview(QImageReader &r){
+        r.setAutoTransform(true);
         const auto size=r.size();
         if(size.isEmpty()||qint64(size.width())*size.height()>16000000)return {};
         const auto fitted=size.scaled(288,166,Qt::KeepAspectRatio);
@@ -181,6 +185,10 @@ struct Shelf {
             if(item.isEmpty()){item["title"]="本地游戏库";item["about"]="打开后重建索引";item["count"]=-1;}
             const auto labels=QJsonDocument::fromJson(readIndex(file+".labels")).object();
             item["labels"]=labels.toVariantMap();
+            if(allowed&&labels.contains("image")){
+                item["automatic"]=item.value("image");
+                item["image"]=labels["image"].toString();
+            }
             for(auto k:{"title","keeper","about"})if(!labels[k].toString().isEmpty())item[k]=labels[k].toString();
             item["allowed"]=allowed;item["slot"]=slot(file);item["active"]=file==current;
             item["server"]=meta.value("server").toString();
@@ -201,7 +209,7 @@ struct Shelf {
                 if(QThread::currentThread()->isInterruptionRequested())return {};
                 auto row=v.toArray();
                 if(!matches(terms,row))continue;
-                auto hit=item;hit.remove("image");hit["gameId"]=row.at(0).toString();hit["number"]=row.at(1).toString();hit["game"]=row.at(2).toString();
+                auto hit=item;hit.remove("image");hit.remove("labels");hit.remove("automatic");hit["gameId"]=row.at(0).toString();hit["number"]=row.at(1).toString();hit["game"]=row.at(2).toString();
                 results<<hit;
                 if(++count>=30)break;
             }

@@ -58,7 +58,7 @@ class Reader final: public QObject{
     QTimer poll;
     QThread *worker=nullptr;
     QJsonObject document;
-    bool editing=false,choosing=false,publicFile=false;
+    bool editing=false,choosing=false,publicFile=false,choosingArt=false;
     QString openedPath;
     QString pendingExport;
     mobile::Selection selection;
@@ -92,6 +92,11 @@ class Reader final: public QObject{
         if(result.isEmpty())return;
         if(pendingExport.isEmpty()){
             choosing=false;
+            if(std::exchange(choosingArt,false)){
+                if(result.startsWith("content://"))loadShelfArt(result);
+                else{busy=false;emit changed();emit shelfArt({},result=="cancel"?QString():QStringLiteral("无法读取图片，请重试。"));}
+                return;
+            }
             if(!result.startsWith("content://")){busy=false;emit changed();emit coverSelected(result);return;}
             auto picked=std::make_shared<mobile::Selection>();
             auto preview=std::make_shared<QString>();
@@ -378,12 +383,55 @@ public:
         if(scanner)scanner->requestInterruption();
         libraries.clear();shelfQuery.clear();emit shelfChanged();
     }
-    Q_INVOKABLE void configure(QString slot,bool pin,bool hide,QString title,QString keeper,QString about){
+    void loadShelfArt(QString path){
+        auto image=std::make_shared<QString>();
+        busy=true;emit changed();
+        worker=QThread::create([image,path]() mutable {
+            try{
+#ifdef Q_OS_ANDROID
+                QTemporaryFile temp;
+                if(!temp.open())return;
+                auto uri=path;path=temp.fileName();temp.close();
+                if(!QJniObject::callStaticMethod<jboolean>("cn/maomao/library/viewer/ViewerActivity","copyPack",
+                    "(Ljava/lang/String;Ljava/lang/String;)Z",QJniObject::fromString(uri).object<jstring>(),
+                    QJniObject::fromString(path).object<jstring>()))return;
+#endif
+                if(!QFileInfo(path).isFile()||QFileInfo(path).size()>32*1024*1024)return;
+                QImageReader reader(path);
+                const auto format=reader.format();
+                if(format=="jpeg"||format=="png"||format=="webp")*image=Shelf::preview(reader);
+            }catch(...){}
+        });
+        connect(worker,&QThread::finished,this,[this,image]{
+            worker->deleteLater();worker=nullptr;busy=false;emit changed();
+            emit shelfArt(*image,image->isEmpty()?QStringLiteral("请选择 32 MiB、1600 万像素以内的 JPG、PNG 或 WebP 图片。"):QString());
+        });
+        worker->start(QThread::LowPriority);
+    }
+    Q_INVOKABLE void pickShelfArt(){
+        if(testing||busy||editing||!accepted)return;
+#ifdef Q_OS_ANDROID
+        choosingArt=true;busy=true;emit changed();selectDocument({});
+#else
+        wchar_t name[32768]={};OPENFILENAMEW d{};d.lStructSize=sizeof(d);
+        d.lpstrFile=name;d.nMaxFile=32768;d.hwndOwner=GetActiveWindow();
+        d.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+        d.lpstrFilter=L"书架封面\0*.jpg;*.jpeg;*.png;*.webp\0\0";
+        if(GetOpenFileNameW(&d))loadShelfArt(QString::fromWCharArray(name));
+#endif
+    }
+    Q_INVOKABLE void configure(QString slot,bool pin,bool hide,QString title,QString keeper,QString about,QString art="keep"){
         const auto path=shelf.path(slot);
         if(testing||busy||path.isEmpty()||!QFileInfo(path).isFile())return;
         if(path==cache&&hide){shelfError="请切换到其他游戏库，再收起当前库。";emit shelfChanged();return;}
         try{
             QJsonObject labels{{"title",title.simplified().left(32)},{"keeper",keeper.simplified().left(32)},{"about",about.simplified().left(120)}};
+            if(art=="keep")art=QJsonDocument::fromJson(Shelf::readIndex(path+".labels")).object()["image"].toString();
+            if(!art.isEmpty()){
+                if(art.size()>350000||(!art.startsWith("data:image/jpeg;base64,")&&!art.startsWith("data:image/png;base64,")))
+                    throw QStringLiteral("invalid thumbnail");
+                labels["image"]=art;
+            }
             Shelf::writeIndex(path+".labels",QJsonDocument(labels));
             QSettings meta(path+".ini",QSettings::IniFormat);
             meta.setValue("pinned",pin);meta.setValue("archived",hide);
@@ -591,4 +639,5 @@ signals:
     void fileSelected();
     void editFinished(QString error);
     void coverSelected(QString result);
+    void shelfArt(QString image,QString error);
 };
