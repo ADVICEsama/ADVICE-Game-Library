@@ -65,6 +65,7 @@ class Catalog final : public QAbstractListModel {
     int maxTile=0;
     static QString norm(const QString &s){return s.normalized(QString::NormalizationForm_KC).simplified().toCaseFolded();}
     static QString web(QString s){
+        if(s.isEmpty())return {};
         QUrl u(s.trimmed(),QUrl::StrictMode);
         return u.isValid()&&!u.host().isEmpty()&&u.userInfo().isEmpty()&&(u.scheme()=="https"||u.scheme()=="http")?u.toString():QString();
     }
@@ -290,8 +291,13 @@ public:
         auto doc=QJsonDocument::fromJson(bytes.mid(bytes.indexOf('=')+1)).object();
         return parseDocument(site,doc,demo);
     }
-    bool parseDocument(const QString &site,const QJsonObject &doc,bool demo){
-        auto records=doc["games"].toArray();
+    struct Prepared {
+        QVector<Game> games;
+        QVariantList groups;
+        QList<int> groupOf;
+        QHash<QString,QList<int>> lookup;
+    };
+    bool parseDocument(const QString &site,const QJsonObject &doc,bool demo,Prepared *prepared=nullptr){
         if(!doc["games"].isArray())return false;
         if(site.startsWith("image://cards/")){
             section=currentPage=cover=0;ordering=8;pc=android=false;filterText.clear();
@@ -325,7 +331,25 @@ public:
         canOnline=doc["onlineCovers"].toBool();
         online=canOnline&&option("online",1);
         paged=option("paged",mobileLayout);
-        groups.clear();groupOf.clear();selected.clear();lookup.clear();games.clear();ranked=false;
+        Prepared local;
+        if(!prepared){
+            prepare(local,siteUrl(),doc,demo);
+            prepared=&local;
+        }
+        selected.clear();ranked=false;
+        games.swap(prepared->games);groups.swap(prepared->groups);
+        groupOf.swap(prepared->groupOf);lookup.swap(prepared->lookup);
+        apply();freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
+    }
+    // Value data only. Local switches can build the complete search index off the GUI thread.
+    static void prepare(Prepared &out,const QString &base,const QJsonObject &doc,bool demo){
+        auto &games=out.games;
+        auto &groups=out.groups;
+        auto &groupOf=out.groupOf;
+        auto &lookup=out.lookup;
+        const auto records=doc["games"].toArray();
+        const bool canOnline=doc["onlineCovers"].toBool();
+        lookup.reserve(2*records.size());
         games.reserve(records.size());
         const auto labels=doc["sources"].toObject();
         const QStringList titles={"来源","玩法","画面","特性","题材","资料"};
@@ -341,14 +365,14 @@ public:
         };
         auto image=[&](QString path){
             static const QRegularExpression valid("^media/(thumb|full|lite)/[a-zA-Z0-9_-]+\\.(webp|png|jpe?g)$");
-            return !demo&&valid.match(path).hasMatch()?siteUrl()+path:QString();
+            return !demo&&!path.isEmpty()&&valid.match(path).hasMatch()?base+path:QString();
         };
         for(auto value:records){
-            auto obj=value.toObject();Game g;
+            const auto obj=value.toObject();Game g;
             g.id=obj["id"].toString();g.number=obj["legacyId"].toVariant().toString();
             g.serial=g.number.toInt();g.created=obj["createdAt"].toString();g.order=obj["order"].toInt(games.size());
             g.name=obj["name"].toString();g.aliases=strings(obj["aliases"]);
-            QString key=obj["source"].toString();g.source=labels[key].toObject()["label"].toString(key);
+            QString key=obj["source"].toString();g.source=labels[key]["label"].toString(key);
             attribute(g,0,g.source);
             for(int k=0;k<fields.size();++k)for(auto s:strings(obj[fields[k]])){
                 if(k<4)attribute(g,k+1,s);else attribute(g,5,"有额外标签");
@@ -357,14 +381,17 @@ public:
             for(auto c:g.tags.value(0).toUcs4())g.tone=(g.tone+c)%4;
             g.platforms=strings(obj["platforms"]);if(g.platforms.isEmpty())g.platforms<<"pc";
             g.rating=obj["rating"].toDouble(-1);g.pick=obj["recommended"].toBool();
-            auto cov=obj["cover"].toObject();double w=cov["width"].toDouble(),h=cov["height"].toDouble();
+            const auto cov=obj["cover"].toObject();double w=cov["width"].toDouble(),h=cov["height"].toDouble();
             if(w>0&&h>0)g.aspect=qBound(.35,h/w,1.85);
             g.thumb=image(cov["thumb"].toString());g.full=image(cov["full"].toString());
             if(g.full.isEmpty())g.full=g.thumb;
             if(g.thumb.isEmpty())g.thumb=g.full;
             if(!demo&&canOnline){
                 g.remote=web(obj["remoteCover"].toString());
-                for(const auto &s:strings(obj["previewUrls"]))if(!web(s).isEmpty()&&s!=g.remote)g.previews<<web(s);
+                for(const auto &s:strings(obj["previewUrls"])){
+                    const auto url=web(s);
+                    if(!url.isEmpty()&&s!=g.remote)g.previews<<url;
+                }
             }
             #ifdef Q_OS_ANDROID
             auto remoteUrl=[](const QString &url){return url.isEmpty()?QString():"image://remote/"+QString::fromLatin1(url.toUtf8().toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));};
@@ -402,7 +429,6 @@ public:
             for(auto &s:keys)items<<QVariant(QVariantMap{{"label",s},{"key",ids[k].value(s)}});
             groups<<QVariant(QVariantMap{{"name",titles[k]},{"items",items}});
         }
-        apply();freshImport=site.startsWith("image://cards/");emit libraryChanged();emit localChanged();return true;
     }
     Q_INVOKABLE int locate(const QString &id){
         for(int i=0;i<matches.size();++i)if(games[matches[i]].id==id){

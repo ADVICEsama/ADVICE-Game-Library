@@ -629,9 +629,12 @@ private:
         auto data=std::make_shared<cards::Index>();auto issue=std::make_shared<QString>();
         auto raw=std::make_shared<QJsonObject>();
         auto latest=std::make_shared<QString>();
-        worker=QThread::create([this,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
+        const auto imageBase="image://cards/"+Shelf::fresh()+"/";
+        auto prepared=local&&!previous&&!testing?std::make_shared<Catalog::Prepared>():nullptr;
+        worker=QThread::create([this,imageBase,prepared,path=selected,password,data,issue,raw,location,store=shelf,local,previous,
                                 fork=separate&&!local&&server.isEmpty(),test=testing,server,login,digest,latest]{
             try{
+                const auto openedStamp=prepared?cardserver::stamp(path):QString();
                 QByteArray encrypted;
                 if(!server.isEmpty()){
                     encrypted=cardserver::fetch(server,login,digest);
@@ -674,6 +677,8 @@ private:
                 if(!test&&!QDir().mkpath(QFileInfo(store.home).absolutePath()))throw QStringLiteral("无法创建本地游戏库。");
                 QLockFile lock(store.home+".shelf.lock");
                 if(!test&&!lock.tryLock(1000))throw QStringLiteral("另一窗口正在更新游戏库，请稍后重试。");
+                if(prepared&&cardserver::stamp(path)!=openedStamp)
+                    throw QStringLiteral("打开期间游戏库已更新，请重新打开。");
                 if(!test&&!local)store.identifyHome();
                 if(incremental){
                     const auto target=store.target(doc);
@@ -727,9 +732,16 @@ private:
                 }
                 if(!local||previous)delta::mark(dest,newIdentity?QString():*latest,server);
                 Shelf::index(dest,doc,*data,!local||previous);
+                if(prepared){
+                    lock.unlock();
+                    encrypted.clear();
+                    data->remove("data/games.js");
+                    Catalog::prepare(*prepared,imageBase,doc,false);
+                    if(cardserver::stamp(path)!=openedStamp)throw QStringLiteral("打开期间游戏库已更新，请重新打开。");
+                }
             }catch(const QString &s){*issue=s;}catch(...){*issue="未能导入卡片包";}
         });
-        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,location,local,previous]{
+        connect(worker,&QThread::finished,this,[this,data,issue,raw,latest,server,location,local,previous,prepared,imageBase]{
             worker->deleteLater();worker=nullptr;busy=false;message=*issue;
             if(restoring&&!message.isEmpty())file="本地卡片包";
             restoring=false;
@@ -742,7 +754,7 @@ private:
                 document=*raw;
                 data->remove("data/games.js");
                 {QWriteLocker guard(&provider->lock);provider->images.swap(*data);}
-                model.parseDocument("image://cards/"+Shelf::fresh()+"/",document,false);
+                model.parseDocument(imageBase,document,false,prepared.get());
                 unlocked=true;separate=false;accepted=model.noticeAccepted();visible=!accepted;selected.clear();file.clear();message.clear();
                 rememberActive();emit imported();if(accepted)focusGame();
             }
